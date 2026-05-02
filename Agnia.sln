@@ -1,0 +1,25 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.14.37027.9
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Agnia", "Agnia.csproj", "{BDAD1551-C484-4CB8-ADD3-BBDC84D8F2D7}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{BDAD1551-C484-4CB8-ADD3-BBDC84D8F2D7}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{BDAD1551-C484-4CB8-ADD3-BBDC84D8F2D7}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{BDAD1551-C484-4CB8-ADD3-BBDC84D8F2D7}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{BDAD1551-C484-4CB8-ADD3-BBDC84D8F2D7}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ExtensibilityGlobals) = postSolution
+		SolutionGuid = {35B94F74-92C0-45BB-9333-D0BF70664E8B}
+	EndGlobalSection
+EndGlobal
