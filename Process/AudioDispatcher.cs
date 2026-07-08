@@ -50,7 +50,7 @@ public class AudioDispatcher : IDisposable
         }
         catch (Exception ex)
         {
-            Debug.WriteLine($"Ошибка на {path}: {ex.Message}");
+            Debug.WriteLine($"Error on {path}: {ex.Message}");
             IsPlaying = false;
         }
         finally { _isChanging = false; }
@@ -88,7 +88,7 @@ public class AudioDispatcher : IDisposable
         }
         catch (Exception ex)
         {
-            Debug.WriteLine($"Ошибка на {path}: {ex.Message}");
+            Debug.WriteLine($"Error on {path}: {ex.Message}");
             IsPlaying = false;
         }
         finally { _isChanging = false; }
@@ -150,6 +150,10 @@ public class AudioDispatcher : IDisposable
         StopInternal(); 
         _currentIndex = -1; 
     }
-    
-    public void Dispose() => StopInternal();
+
+    public void Dispose()
+    {
+        StopInternal();
+        GC.SuppressFinalize(this);
+    }
 }

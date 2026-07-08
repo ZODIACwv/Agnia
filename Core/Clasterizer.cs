@@ -2,17 +2,16 @@
 using System.IO;
 using System.Numerics;
 using Agnia.Entities;
-using Agnia.NeuralNetwork;
 
-namespace Agnia.Process;
+namespace Agnia.Core;
 
 public class Clasterizer
 {
-    private readonly EncoderInference encoder = new("C:\\Projects\\Visual Studio\\CSharp\\Agnia\\model.onnx");
+    private readonly EncoderInference encoder = new(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "model.onnx"));
 
     public float[] GetPosition(string path)
     {
-        float[] data = [.. AudioProcessor.ProcessAudio(path)];
+        float[] data = [.. AudioCore.ProcessAudio(path)];
         float[] pos = encoder.GetCoordinates(data);
 
         return pos;
@@ -68,16 +67,14 @@ public class Clasterizer
         int i = 0;
         int vCount = Vector<float>.Count;
 
-        // SIMD цикл
         for (; i <= vectorA.Length - vCount; i += vCount)
         {
             var va = new Vector<float>(vectorA, i);
             var vb = new Vector<float>(vectorB, i);
             var diff = va - vb;
-            sum += System.Numerics.Vector.Dot(diff, diff);
+            sum += Vector.Dot(diff, diff);
         }
 
-        // Добивка остатка
         for (; i < vectorA.Length; i++)
         {
             float diff = vectorA[i] - vectorB[i];
@@ -103,24 +100,18 @@ public class Clasterizer
 
     private static void CalculateCoordinates(List<TrackPosition> allTracks)
     {
-        // 1. Готовим матрицу: Строки - треки, Столбцы - 32 фичи из нейронки
-        // Важно: Accord любит double, так что кастим
         double[][] matrix = [.. allTracks.Select(t => t.Vector32!.Select(v => (double)v).ToArray())];
 
-        // 2. Настраиваем PCA
         var pca = new PrincipalComponentAnalysis()
         {
-            Method = PrincipalComponentMethod.Standardize, // Центрирует и нормирует (важно для нейронок)
+            Method = PrincipalComponentMethod.Standardize,
             NumberOfOutputs = 2
         };
 
-        // 3. Учимся на всем датасете сразу (получаем структуру латентного пространства)
         var result = pca.Learn(matrix);
 
-        // 4. Трансформируем (схлопываем) все данные в 2D
         double[][] projection = result.Transform(matrix);
 
-        // 5. Раскидываем X и Y обратно по трекам
         for (int i = 0; i < allTracks.Count; i++)
         {
             allTracks[i].X = projection[i][0];

@@ -11,16 +11,13 @@ public class TracksMap : UserControl
 {
     private const double diameterMultiplier = 2;
 
-    // Виртуальное пространство — позиции треков будут в этих координатах
     private const double VirtualWidth  = 1000;
     private const double VirtualHeight = 1000;
     private const double EllipseRadius = 5;
 
-    // Два слоя: нижний — контент, верхний — прозрачная область для захвата мыши
     private readonly Canvas _innerCanvas = new() { Width = VirtualWidth, Height = VirtualHeight };
     private readonly Canvas _rootCanvas  = new() { Background = Brushes.Transparent };
 
-    // Трансформы: сначала масштаб под размер контрола, поверх — зум и паннинг от пользователя
     private readonly ScaleTransform     _fitScale   = new();
     private readonly ScaleTransform     _userScale  = new(1, 1);
     private readonly TranslateTransform _userPan    = new();
@@ -33,9 +30,9 @@ public class TracksMap : UserControl
     public TracksMap()
     {
         var transform = new TransformGroup();
-        transform.Children.Add(_fitScale);    // базовое масштабирование под контрол
-        transform.Children.Add(_userScale);   // зум от колёсика
-        transform.Children.Add(_userPan);     // паннинг от перетаскивания
+        transform.Children.Add(_fitScale);
+        transform.Children.Add(_userScale);
+        transform.Children.Add(_userPan);
 
         _innerCanvas.RenderTransform = transform;
         _rootCanvas.Children.Add(_innerCanvas);
@@ -51,19 +48,11 @@ public class TracksMap : UserControl
         _rootCanvas.MouseUp    += OnMouseUp;
     }
 
-    // ──────────────────────────────────────────────────────────────────
-    // Публичный API
-    // ──────────────────────────────────────────────────────────────────
-
     public void UpdateMap(List<TrackPosition> tracks)
     {
         _tracks = [.. tracks];
         RebuildEllipses();
     }
-
-    // ──────────────────────────────────────────────────────────────────
-    // Построение эллипсов
-    // ──────────────────────────────────────────────────────────────────
 
     private void RebuildEllipses()
     {
@@ -73,7 +62,6 @@ public class TracksMap : UserControl
         {
             if (track.X is null || track.Y is null) continue;
 
-            // Координаты центра в виртуальном пространстве
             double cx = track.X.Value * VirtualWidth;
             double cy = track.Y.Value * VirtualHeight;
 
@@ -87,7 +75,6 @@ public class TracksMap : UserControl
                 Tag     = track,
             };
 
-            // Подписываемся на смену IsPlaying чтобы перекрашивать без пересборки
             track.PropertyChanged += (_, e) =>
             {
                 if (e.PropertyName == nameof(TrackPosition.IsPlaying))
@@ -131,31 +118,22 @@ public class TracksMap : UserControl
         };
     }
 
-    // ──────────────────────────────────────────────────────────────────
-    // Масштабирование под размер контрола
-    // ──────────────────────────────────────────────────────────────────
-
     private void RecalculateFitScale()
     {
         if (ActualWidth == 0 || ActualHeight == 0) return;
 
         double sx = ActualWidth  / VirtualWidth;
         double sy = ActualHeight / VirtualHeight;
-        double s  = Math.Min(sx, sy);   // uniform fit
+        double s  = Math.Min(sx, sy);
 
         _fitScale.ScaleX = s;
         _fitScale.ScaleY = s;
 
-        // Центрируем виртуальный канвас
         _innerCanvas.Margin = new Thickness(
             (ActualWidth  - VirtualWidth  * s) / 2,
             (ActualHeight - VirtualHeight * s) / 2,
             0, 0);
     }
-
-    // ──────────────────────────────────────────────────────────────────
-    // Зум колёсиком (к точке курсора)
-    // ──────────────────────────────────────────────────────────────────
 
     private void OnMouseWheel(object sender, MouseWheelEventArgs e)
     {
@@ -203,14 +181,9 @@ public class TracksMap : UserControl
         }
     }
 
-    // ──────────────────────────────────────────────────────────────────
-    // Паннинг левой кнопкой мыши
-    // ──────────────────────────────────────────────────────────────────
-
     private void OnMouseDown(object sender, MouseButtonEventArgs e)
     {
         if (e.ChangedButton != MouseButton.Left) return;
-        // Если клик попал прямо в эллипс — не начинаем паннинг
         if (e.OriginalSource is Ellipse) return;
 
         _isPanning  = true;

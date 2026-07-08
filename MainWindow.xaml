@@ -7,7 +7,7 @@
         xmlns:local="clr-namespace:Agnia" xmlns:system="clr-namespace:System;assembly=netstandard"
         mc:Ignorable="d"
         x:Name="MainWindowForm"
-        Title="Agnia" Height="450" Width="800" Background="Black" MinWidth="550" MinHeight="250" Initialized="OnWindowInitialized" Icon="/Res/Icon.png">
+        Title="Agnia" Height="450" Width="800" Background="Black" MinWidth="550" MinHeight="250" Initialized="OnWindowInitialized" Closing="OnClosing" Icon="/Res/Icon.png">
     <Window.Resources>
         <Style TargetType="Grid" x:Key="TrackGridStyle">
             <Setter Property="Background" Value="Black"/>
@@ -65,7 +65,7 @@
                                 <RowDefinition Height="*"/>
                                 <RowDefinition Height="0"/>
                             </Grid.RowDefinitions>
-                            <Label Grid.Row="0" Foreground="White" Content="NowLoading:" HorizontalContentAlignment="Center" Padding="0,0,0,0" FontFamily="Bahnschrift Light" FontSize="14" VerticalAlignment="Center" />
+                            <Label Grid.Row="0" Foreground="White" Content="Now loading:" HorizontalContentAlignment="Center" Padding="0,0,0,0" FontFamily="Bahnschrift Light" FontSize="14" VerticalAlignment="Center" />
                             <Label Grid.Row="1" Foreground="White" Content="{Binding NowLoading}" VerticalAlignment="Top" HorizontalContentAlignment="Center" Padding="0,0,0,0" FontSize="16" FontFamily="Bahnschrift Condensed" VerticalContentAlignment="Center"/>
                         </Grid>
                     </Border>

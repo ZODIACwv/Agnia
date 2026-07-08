@@ -1,7 +1,8 @@
-﻿using Agnia.Entities;
-using Agnia.Process;
+﻿using Agnia.Core;
+using Agnia.Entities;
 using Microsoft.Win32;
 using Newtonsoft.Json;
+using System;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -13,6 +14,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using Hardcodet.Wpf.TaskbarNotification;
 
 namespace Agnia;
 
@@ -37,6 +39,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private bool _isInternalUpdate = false;
     private bool _topestMode = false;
     private Vector2 _srcWindowSize = new(0, 0);
+    private TaskbarIcon? _trayIcon;
+    private bool _forceExit;
+    private string? _lastTrackPath;
     public event PropertyChangedEventHandler? PropertyChanged;
 
     protected virtual void OnPropertyChanged([CallerMemberName] string? propertyName = null) =>
@@ -45,10 +50,13 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     public MainWindow()
     {
         InitializeComponent();
+
         DataContext = this;
+        InitializeTray();
         CurrentTrackNameLabel.Content = "";
         _aud.OnTrackChanged += (path) => Dispatcher.InvokeAsync(() => {
             UpdateDurationLabel();
+            _lastTrackPath = path;
             if (_currentTrack is not null)
                 _currentTrack.IsPlaying = false;
             _currentTrack = TracksList.FirstOrDefault(t => t.Path == path);
@@ -286,6 +294,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         MainWindowForm.Topmost = _topestMode;
         if (_topestMode)
         {
+            MainWindowForm.WindowState = WindowState.Normal;
             _srcWindowSize = new((float)MainWindowForm.Width, (float)MainWindowForm.Height);
             TopestModeButton.Source = new BitmapImage(new(@"pack://application:,,,/Res/TopmostHighlighted.png"));
             MainWindowForm.Width = 0;
@@ -297,5 +306,94 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             MainWindowForm.Width = _srcWindowSize.X;
             MainWindowForm.Height = _srcWindowSize.Y;
         }
+    }
+
+    private void InitializeTray()
+    {
+        _trayIcon = new TaskbarIcon
+        {
+            IconSource = new BitmapImage(new Uri("pack://application:,,,/Res/Icon.png")),
+            ToolTipText = "Agnia",
+            Visibility = Visibility.Visible
+        };
+
+        var playItem = new MenuItem { Header = "Play" };
+        playItem.Click += (_, __) =>
+        {
+            if (!_aud.IsPlaying)
+            {
+                if (_aud.NowPlaying != null)
+                    _aud.Continue();
+                else if (_lastTrackPath != null)
+                    _aud.PlaySpecificTrack(_lastTrackPath);
+                else if (TracksList.Count > 0)
+                {
+                    var first = TracksList.FirstOrDefault(t => t.Path != null)?.Path;
+                    if (first != null)
+                        _aud.PlaySpecificTrack(first);
+                }
+            }
+            PlayButton.Source = new BitmapImage(new(@"pack://application:,,,/Res/Stop.png"), new());
+        };
+
+        var stopItem = new MenuItem { Header = "Stop" };
+        stopItem.Click += (_, __) =>
+        {
+            _aud.Pause();
+            PlayButton.Source = new BitmapImage(new(@"pack://application:,,,/Res/Play.png"), new());
+        };
+
+        var prevItem = new MenuItem { Header = "Previous" };
+        prevItem.Click += (_, __) =>
+        {
+            _aud.Previous();
+            PlayButton.Source = new BitmapImage(new(@"pack://application:,,,/Res/Stop.png"), new());
+        };
+
+        var nextItem = new MenuItem { Header = "Next" };
+        nextItem.Click += (_, __) =>
+        {
+            _aud.Next();
+            PlayButton.Source = new BitmapImage(new(@"pack://application:,,,/Res/Stop.png"), new());
+        };
+
+        var exitItem = new MenuItem { Header = "Exit" };
+        exitItem.Click += (_, __) =>
+        {
+            _forceExit = true;
+            _aud.Stop();
+            _trayIcon?.Dispose();
+            Close();
+        };
+
+        _trayIcon.ContextMenu = new ContextMenu { Items = { playItem, stopItem, prevItem, nextItem, exitItem } };
+
+        _trayIcon.TrayMouseDoubleClick += (_, __) =>
+        {
+            Show();
+            ShowInTaskbar = true;
+            WindowState = WindowState.Normal;
+            Activate();
+            PlayButton.Source = new BitmapImage(new(@"pack://application:,,,/Res/" + (_aud.IsPlaying ? "Stop.png" : "Play.png")), new());
+        };
+    }
+
+    private void OnClosing(object sender, System.ComponentModel.CancelEventArgs e)
+    {
+        if (_forceExit)
+        {
+            _trayIcon?.Dispose();
+            _aud.Dispose();
+            return;
+        }
+        if (_aud.IsPlaying)
+        {
+            e.Cancel = true;
+            Hide();
+            ShowInTaskbar = false;
+            return;
+        }
+        _trayIcon?.Dispose();
+        _aud.Dispose();
     }
 }
