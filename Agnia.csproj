@@ -7,11 +7,14 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PackageIcon>AgniaNew.jpg</PackageIcon>
+    <ApplicationIcon>Res\AgniaNew.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
     <None Remove="Dir.png" />
     <None Remove="model.onnx" />
+    <None Remove="Res\AgniaNew.ico" />
     <None Remove="stats.json" />
     <None Remove="Play.png" />
     <None Remove="Res\Back.png" />
@@ -30,6 +33,7 @@
     <Content Include="model.onnx">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <Content Include="Res\AgniaNew.ico" />
     <Content Include="stats.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
@@ -47,6 +51,12 @@
   <ItemGroup>
     <Resource Include="Dir.png" />
     <Resource Include="Play.png" />
+    <Resource Include="Res\AgniaNew.ico">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </Resource>
+    <Resource Include="Res\AgniaNew.jpg">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </Resource>
     <Resource Include="Res\Back.png">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Resource>
@@ -77,6 +87,13 @@
     <Resource Include="Res\TopmostHighlighted.png">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Resource>
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="Res\AgniaNew.jpg">
+      <Pack>True</Pack>
+      <PackagePath>\</PackagePath>
+    </None>
   </ItemGroup>
 
 </Project>
