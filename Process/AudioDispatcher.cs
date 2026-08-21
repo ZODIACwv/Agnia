@@ -18,6 +18,7 @@ public class AudioDispatcher : IDisposable
     public string? NowPlaying => (uint)_currentIndex < (uint)_playlist.Count ? _playlist[_currentIndex] : null;
     public bool IsPlaying { get; private set; }
     public TimeSpan? CurrentTrackDuration => _reader?.TotalTime;
+    public TimeSpan CurrentTime => _reader?.CurrentTime ?? TimeSpan.Zero;
 
     private IWavePlayer? _output;
     private AudioFileReader? _reader;
@@ -28,11 +29,26 @@ public class AudioDispatcher : IDisposable
 
     public void SetPlaylist(IEnumerable<string> tracks)
     {
+        string? currentPath = NowPlaying;
+
         _playlist.Clear();
         _playlist.AddRange(tracks);
-        _currentIndex = 0;
 
-        if (0 == _playlist.Count) return;
+        if (_playlist.Count == 0)
+        {
+            Stop();
+            return;
+        }
+
+        if (currentPath is not null)
+        {
+            int idx = _playlist.FindIndex(p => string.Equals(p, currentPath, StringComparison.OrdinalIgnoreCase));
+            if (idx >= 0)
+            {
+                _currentIndex = idx;
+                return;
+            }
+        }
 
         _isChanging = true;
         StopInternal();
@@ -54,6 +70,15 @@ public class AudioDispatcher : IDisposable
             IsPlaying = false;
         }
         finally { _isChanging = false; }
+    }
+
+    public void AddToPlaylist(IEnumerable<string> tracks)
+    {
+        foreach (var path in tracks)
+        {
+            if (!_playlist.Exists(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase)))
+                _playlist.Add(path);
+        }
     }
 
     public void Next() => PlayIndex(_playlist.Count == 0 ? -1 : (_currentIndex + 1) % _playlist.Count);

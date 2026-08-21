@@ -1,19 +1,21 @@
-﻿using System.Windows;
+using System.ComponentModel;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
+using System.Windows.Threading;
+using Agnia.Core;
 using Agnia.Entities;
 
 namespace Agnia;
 
 public class TracksMap : UserControl
 {
-    private const double diameterMultiplier = 2;
-
     private const double VirtualWidth  = 1000;
     private const double VirtualHeight = 1000;
-    private const double EllipseRadius = 5;
+    private const double DragThreshold = 4;
+    private const double FilteredOpacity = 0.12;
 
     private readonly Canvas _innerCanvas = new() { Width = VirtualWidth, Height = VirtualHeight };
     private readonly Canvas _rootCanvas  = new() { Background = Brushes.Transparent };
@@ -23,9 +25,39 @@ public class TracksMap : UserControl
     private readonly TranslateTransform _userPan    = new();
 
     private Point _panOrigin;
-    private bool  _isPanning;
+    private bool  _isPointerDown;
+    private bool  _didPan;
+    private TrackPosition? _pressedTrack;
+    private TrackPosition? _hoveredTrack;
+
+    private double _pointSize = 12;
+    private bool _hideFilteredPoints;
+
+    public event Action<TrackPosition>? TrackClicked;
+    public event Action<TrackPosition?>? TrackHovered;
 
     private TrackPosition[] _tracks = [];
+    private readonly List<(TrackPosition Track, PropertyChangedEventHandler Handler)> _playSubscriptions = [];
+
+    public double PointSize
+    {
+        get => _pointSize;
+        set
+        {
+            _pointSize = Math.Clamp(value, 4, 24);
+            UpdateEllipseSizes();
+        }
+    }
+
+    public bool HideFilteredPoints
+    {
+        get => _hideFilteredPoints;
+        set
+        {
+            _hideFilteredPoints = value;
+            RefreshPointAppearance();
+        }
+    }
 
     public TracksMap()
     {
@@ -39,24 +71,54 @@ public class TracksMap : UserControl
         Content = _rootCanvas;
         ClipToBounds = true;
 
-        SizeChanged  += (_, _) => RecalculateFitScale();
-        Loaded       += (_, _) => RecalculateFitScale();
+        SizeChanged  += (_, _) => { RecalculateFitScale(); UpdateEllipseSizes(); };
+        Loaded       += (_, _) => { RecalculateFitScale(); UpdateEllipseSizes(); };
+        IsVisibleChanged += (_, _) =>
+        {
+            if (!IsVisible) return;
+            RecalculateFitScale();
+            UpdateEllipseSizes();
+            Dispatcher.BeginInvoke(() =>
+            {
+                RecalculateFitScale();
+                UpdateEllipseSizes();
+            }, DispatcherPriority.Loaded);
+        };
 
         _rootCanvas.MouseWheel += OnMouseWheel;
         _rootCanvas.MouseDown  += OnMouseDown;
         _rootCanvas.MouseMove  += OnMouseMove;
         _rootCanvas.MouseUp    += OnMouseUp;
+        _rootCanvas.MouseLeave += (_, _) => SetHovered(null);
     }
 
     public void UpdateMap(List<TrackPosition> tracks)
     {
         _tracks = [.. tracks];
         RebuildEllipses();
+        RecalculateFitScale();
+        UpdateEllipseSizes();
+        Dispatcher.BeginInvoke(() =>
+        {
+            RecalculateFitScale();
+            UpdateEllipseSizes();
+        }, DispatcherPriority.Loaded);
+    }
+
+    public void RefreshPointAppearance()
+    {
+        foreach (UIElement child in _innerCanvas.Children)
+        {
+            if (child is Ellipse ellipse && ellipse.Tag is TrackPosition track)
+                ApplyAppearance(ellipse, track);
+        }
     }
 
     private void RebuildEllipses()
     {
+        UnsubscribePlayHandlers();
         _innerCanvas.Children.Clear();
+        SetHovered(null);
 
         foreach (var track in _tracks)
         {
@@ -64,59 +126,54 @@ public class TracksMap : UserControl
 
             double cx = track.X.Value * VirtualWidth;
             double cy = track.Y.Value * VirtualHeight;
+            double radius = _pointSize / 2;
 
             var ellipse = new Ellipse
             {
-                Width   = EllipseRadius * 2,
-                Height  = EllipseRadius * 2,
-                Fill    = track.IsPlaying ? Brushes.LimeGreen : new SolidColorBrush(Color.FromRgb(0, 200, 220)),
+                Width   = _pointSize,
+                Height  = _pointSize,
                 Cursor  = Cursors.Hand,
-                ToolTip = BuildToolTip(track),
                 Tag     = track,
             };
+            ApplyAppearance(ellipse, track);
 
-            track.PropertyChanged += (_, e) =>
+            PropertyChangedEventHandler handler = (_, e) =>
             {
-                if (e.PropertyName == nameof(TrackPosition.IsPlaying))
-                    ellipse.Fill = track.IsPlaying
-                        ? Brushes.LimeGreen
-                        : new SolidColorBrush(Color.FromRgb(0, 200, 220));
+                if (e.PropertyName is nameof(TrackPosition.IsPlaying)
+                    or nameof(TrackPosition.IsFilteredOut))
+                    ApplyAppearance(ellipse, track);
             };
+            track.PropertyChanged += handler;
+            _playSubscriptions.Add((track, handler));
 
-            Canvas.SetLeft(ellipse, cx - EllipseRadius);
-            Canvas.SetTop (ellipse, cy - EllipseRadius);
-
+            Canvas.SetLeft(ellipse, cx - radius);
+            Canvas.SetTop (ellipse, cy - radius);
             _innerCanvas.Children.Add(ellipse);
         }
+
+        UpdateEllipseSizes();
     }
 
-    private static ToolTip BuildToolTip(TrackPosition track)
+    private void ApplyAppearance(Ellipse ellipse, TrackPosition track)
     {
-        var panel = new StackPanel { Margin = new Thickness(4) };
-
-        if (track.Name is not null)
-            panel.Children.Add(new TextBlock
-            {
-                Text       = track.Name,
-                FontWeight = FontWeights.Bold,
-                Foreground = Brushes.White,
-            });
-
-        if (track.Tooltip is not null)
-            panel.Children.Add(new TextBlock
-            {
-                Text       = track.Tooltip,
-                Foreground = new SolidColorBrush(Color.FromRgb(180, 180, 180)),
-                FontStyle  = FontStyles.Italic,
-            });
-
-        return new ToolTip
-        {
-            Content    = panel,
-            Background = new SolidColorBrush(Color.FromRgb(30, 30, 30)),
-            BorderBrush = new SolidColorBrush(Color.FromRgb(80, 80, 80)),
-        };
+        bool filtered = track.IsFilteredOut && !track.IsPlaying;
+        ellipse.Visibility = filtered && _hideFilteredPoints
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+        ellipse.Opacity = filtered ? FilteredOpacity : 1;
+        ellipse.Fill = PlayingBrush(track.IsPlaying);
+        Panel.SetZIndex(ellipse, track.IsPlaying ? 1 : 0);
     }
+
+    private void UnsubscribePlayHandlers()
+    {
+        foreach (var (track, handler) in _playSubscriptions)
+            track.PropertyChanged -= handler;
+        _playSubscriptions.Clear();
+    }
+
+    private static Brush PlayingBrush(bool isPlaying) =>
+        isPlaying ? Brushes.LimeGreen : new SolidColorBrush(Color.FromRgb(0, 200, 220));
 
     private void RecalculateFitScale()
     {
@@ -141,29 +198,33 @@ public class TracksMap : UserControl
         const double minZoom    = 0.2;
         const double maxZoom    = 12.0;
 
+        Point mouseOnRoot = e.GetPosition(_rootCanvas);
+        Point local = e.GetPosition(_innerCanvas);
+
         double delta = e.Delta > 0 ? zoomFactor : 1.0 / zoomFactor;
-
         double newScale = Math.Clamp(_userScale.ScaleX * delta, minZoom, maxZoom);
-        double actual   = newScale / _userScale.ScaleX;
-
-        Point pivot = e.GetPosition(_rootCanvas);
-
-        _userPan.X = pivot.X - actual * (pivot.X - _userPan.X);
-        _userPan.Y = pivot.Y - actual * (pivot.Y - _userPan.Y);
+        if (Math.Abs(newScale - _userScale.ScaleX) < 1e-6)
+        {
+            e.Handled = true;
+            return;
+        }
 
         _userScale.ScaleX = newScale;
         _userScale.ScaleY = newScale;
-
         UpdateEllipseSizes();
+
+        Point localOnRoot = _innerCanvas.TranslatePoint(local, _rootCanvas);
+        _userPan.X += mouseOnRoot.X - localOnRoot.X;
+        _userPan.Y += mouseOnRoot.Y - localOnRoot.Y;
 
         e.Handled = true;
     }
 
     private void UpdateEllipseSizes()
     {
-        double invScale = 1.0 / _userScale.ScaleX;
-        double diameter = EllipseRadius * 2 * invScale * diameterMultiplier;
-        double radiusV = EllipseRadius * invScale;
+        double invScale = 1.0 / Math.Max(_userScale.ScaleX, 0.001);
+        double diameter = _pointSize * invScale;
+        double radius = diameter / 2.0;
 
         foreach (UIElement child in _innerCanvas.Children)
         {
@@ -176,43 +237,78 @@ public class TracksMap : UserControl
             double cx = track.X.Value * VirtualWidth;
             double cy = track.Y.Value * VirtualHeight;
 
-            Canvas.SetLeft(ellipse, cx - radiusV);
-            Canvas.SetTop(ellipse, cy - radiusV);
+            Canvas.SetLeft(ellipse, cx - radius);
+            Canvas.SetTop(ellipse, cy - radius);
         }
     }
 
     private void OnMouseDown(object sender, MouseButtonEventArgs e)
     {
         if (e.ChangedButton != MouseButton.Left) return;
-        if (e.OriginalSource is Ellipse) return;
 
-        _isPanning  = true;
-        _panOrigin  = e.GetPosition(_rootCanvas);
+        _isPointerDown = true;
+        _didPan = false;
+        _panOrigin = e.GetPosition(_rootCanvas);
+        _pressedTrack = TrackFromSource(e.OriginalSource);
         _rootCanvas.CaptureMouse();
-        _rootCanvas.Cursor = Cursors.SizeAll;
         e.Handled = true;
     }
 
     private void OnMouseMove(object sender, MouseEventArgs e)
     {
-        if (!_isPanning || e.LeftButton != MouseButtonState.Pressed) return;
+        if (!_isPointerDown)
+        {
+            SetHovered(TrackFromSource(e.OriginalSource));
+            return;
+        }
+
+        if (e.LeftButton != MouseButtonState.Pressed) return;
 
         Point current = e.GetPosition(_rootCanvas);
+        if (!_didPan)
+        {
+            double dx = current.X - _panOrigin.X;
+            double dy = current.Y - _panOrigin.Y;
+            if (dx * dx + dy * dy < DragThreshold * DragThreshold)
+                return;
+
+            _didPan = true;
+            _rootCanvas.Cursor = Cursors.SizeAll;
+            SetHovered(null);
+        }
 
         _userPan.X += current.X - _panOrigin.X;
         _userPan.Y += current.Y - _panOrigin.Y;
-
         _panOrigin = current;
-        e.Handled  = true;
+        e.Handled = true;
     }
 
     private void OnMouseUp(object sender, MouseButtonEventArgs e)
     {
-        if (!_isPanning) return;
+        if (!_isPointerDown) return;
 
-        _isPanning = false;
+        bool playPressed = !_didPan && _pressedTrack is not null;
+        TrackPosition? track = _pressedTrack;
+
+        _isPointerDown = false;
+        _didPan = false;
+        _pressedTrack = null;
         _rootCanvas.ReleaseMouseCapture();
         _rootCanvas.Cursor = Cursors.Arrow;
         e.Handled = true;
+
+        if (playPressed && track is not null)
+            TrackClicked?.Invoke(track);
+    }
+
+    private static TrackPosition? TrackFromSource(object source) =>
+        source is Ellipse ellipse && ellipse.Tag is TrackPosition track ? track : null;
+
+    private void SetHovered(TrackPosition? track)
+    {
+        if (ReferenceEquals(_hoveredTrack, track))
+            return;
+        _hoveredTrack = track;
+        TrackHovered?.Invoke(track);
     }
 }

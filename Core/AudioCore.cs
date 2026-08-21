@@ -2,6 +2,7 @@
 using NAudio.Wave;
 using System.Diagnostics;
 using System.IO;
+using System.Windows;
 
 namespace Agnia.Core;
 
@@ -47,9 +48,9 @@ internal class AudioCore
         }
     }
 
-    internal static void GenerateBinFile(string inputPath, string outputPath)
+    internal static IEnumerable<string> GenerateBinFile(string inputPath, string outputPath)
     {
-        var files = Directory.GetFiles(inputPath, "*.mp3");
+        var files = Clasterizer.CollectMp3Files(inputPath);
 
         using var fs = new FileStream(outputPath, FileMode.Create);
         using var writer = new BinaryWriter(fs);
@@ -73,7 +74,7 @@ internal class AudioCore
             writer.Write(valuesWritten);
             writer.BaseStream.Position = endPos;
 
-            Debug.WriteLine($"Processed {file}: {valuesWritten} values ({valuesWritten / 64} time frames @ 64 bins)");
+            yield return $"Processed {file}: {valuesWritten} values ({valuesWritten / 64} time frames @ 64 bins)";
         }
     }
 }

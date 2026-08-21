@@ -48,6 +48,33 @@ public record TrackPosition(float[] Vector32) : INotifyPropertyChanged
         }
     }
 
+    public bool IsFilteredOut
+    {
+        get => _isFilteredOut;
+        set
+        {
+            if (_isFilteredOut == value)
+                return;
+            _isFilteredOut = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public int Number
+    {
+        get => _number;
+        set
+        {
+            if (_number == value)
+                return;
+            _number = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(NumberLabel));
+        }
+    }
+
+    public string NumberLabel => _number > 0 ? $"{_number}. " : string.Empty;
+
     public double? X { get; set; }
     public double? Y { get; set; }
 
@@ -56,6 +83,8 @@ public record TrackPosition(float[] Vector32) : INotifyPropertyChanged
     private string? _tooltip;
     private string? _path;
     private bool _isPlaying = false;
+    private bool _isFilteredOut;
+    private int _number;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
