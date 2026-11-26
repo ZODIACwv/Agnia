@@ -7,102 +7,76 @@
         xmlns:local="clr-namespace:Agnia" xmlns:system="clr-namespace:System;assembly=netstandard"
         mc:Ignorable="d"
         x:Name="MainWindowForm"
-        Title="Agnia" Height="450" Width="800" Background="Black" MinWidth="550" MinHeight="250" Initialized="OnWindowInitialized" SizeChanged="OnWindowSizeChanged" Closing="OnClosing" Icon="/Res/AgniaNew.jpg">
+        Title="Agnia" Height="560" Width="1000" Background="{StaticResource PlayerWindowBackground}" MinWidth="760" MinHeight="365"
+        SizeChanged="OnWindowSizeChanged" PreviewMouseLeftButtonDown="MainWindow_LeftDown" Closing="OnClosing" Icon="/Res/AgniaNew.jpg">
     <Window.Resources>
-        <Style TargetType="Grid" x:Key="TrackGridStyle">
-            <Setter Property="Background" Value="Black"/>
-            <Style.Triggers>
-                <DataTrigger Binding="{Binding IsPlaying}" Value="True">
-                    <Setter Property="Background" Value="#FF1A4A32"/>
-                </DataTrigger>
-                <MultiDataTrigger>
-                    <MultiDataTrigger.Conditions>
-                        <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource Self}}" Value="True"/>
-                        <Condition Binding="{Binding IsPlaying}" Value="False"/>
-                    </MultiDataTrigger.Conditions>
-                    <Setter Property="Background" Value="#1F1F1F"/>
-                </MultiDataTrigger>
-            </Style.Triggers>
-        </Style>
-        <Style x:Key="PlaylistScrollBarThumb" TargetType="Thumb">
+        <BooleanToVisibilityConverter x:Key="BooleanToVisibility"/>
+        <Style x:Key="TrackListRowStyle" TargetType="ListBoxItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
                 <Setter.Value>
-                    <ControlTemplate TargetType="Thumb">
-                        <Border Background="#FF4A4A4A" CornerRadius="3" Margin="1,2"/>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-            <Style.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Template">
-                        <Setter.Value>
-                            <ControlTemplate TargetType="Thumb">
-                                <Border Background="#FF6A6A6A" CornerRadius="3" Margin="1,2"/>
-                            </ControlTemplate>
-                        </Setter.Value>
-                    </Setter>
-                </Trigger>
-            </Style.Triggers>
-        </Style>
-        <Style x:Key="PlaylistScrollBar" TargetType="ScrollBar">
-            <Setter Property="Width" Value="8"/>
-            <Setter Property="MinWidth" Value="8"/>
-            <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="ScrollBar">
-                        <Grid Background="Transparent">
-                            <Border Background="#FF141414" CornerRadius="4" Width="6" HorizontalAlignment="Center"/>
-                            <Track x:Name="PART_Track" IsDirectionReversed="True">
-                                <Track.DecreaseRepeatButton>
-                                    <RepeatButton Command="ScrollBar.PageUpCommand">
-                                        <RepeatButton.Template>
-                                            <ControlTemplate TargetType="RepeatButton">
-                                                <Border Background="Transparent"/>
-                                            </ControlTemplate>
-                                        </RepeatButton.Template>
-                                    </RepeatButton>
-                                </Track.DecreaseRepeatButton>
-                                <Track.Thumb>
-                                    <Thumb Style="{StaticResource PlaylistScrollBarThumb}"/>
-                                </Track.Thumb>
-                                <Track.IncreaseRepeatButton>
-                                    <RepeatButton Command="ScrollBar.PageDownCommand">
-                                        <RepeatButton.Template>
-                                            <ControlTemplate TargetType="RepeatButton">
-                                                <Border Background="Transparent"/>
-                                            </ControlTemplate>
-                                        </RepeatButton.Template>
-                                    </RepeatButton>
-                                </Track.IncreaseRepeatButton>
-                            </Track>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Grid>
+                            <Border x:Name="Row" Background="Transparent" BorderBrush="#FF262626" BorderThickness="0,0,0,1">
+                                <ContentPresenter/>
+                            </Border>
+                            <Border x:Name="TopEdge" Height="1" VerticalAlignment="Top" Visibility="Collapsed"
+                                    IsHitTestVisible="False" Background="#FF6B947C"/>
+                            <Border x:Name="PinnedDivider" Height="2" Margin="8,0" VerticalAlignment="Bottom"
+                                    Visibility="Collapsed" IsHitTestVisible="False" Background="#FF6B8275"/>
                         </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Row" Property="Background" Value="#FF1F1F1F"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Row" Property="Background" Value="#FF273A30"/>
+                                <Setter TargetName="Row" Property="BorderBrush" Value="#FF6B947C"/>
+                                <Setter TargetName="TopEdge" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                            <DataTrigger Binding="{Binding IsPinnedBoundary}" Value="True">
+                                <Setter TargetName="PinnedDivider" Property="Visibility" Value="Visible"/>
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding IsPlaying}" Value="True">
+                                <Setter TargetName="Row" Property="Background" Value="#FF1A303A"/>
+                            </DataTrigger>
+                            <MultiDataTrigger>
+                                <MultiDataTrigger.Conditions>
+                                    <Condition Binding="{Binding IsPlaying}" Value="True"/>
+                                    <Condition Binding="{Binding IsSelected, RelativeSource={RelativeSource Self}}" Value="True"/>
+                                </MultiDataTrigger.Conditions>
+                                <Setter TargetName="Row" Property="BorderBrush" Value="#FF1DB954"/>
+                                <Setter TargetName="TopEdge" Property="Background" Value="#FF1DB954"/>
+                            </MultiDataTrigger>
+                        </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
         </Style>
         <DataTemplate x:Key="TrackListElementTemplate">
-            <Border Height="35" Padding="0,0,0,1">
-                <Border.Background>
-                    <LinearGradientBrush EndPoint="1,0.5" StartPoint="0,0.5">
-                        <GradientStop Color="#FFD7D7D7" Offset="0.95"/>
-                        <GradientStop Color="Black" Offset="0.95"/>
-                        <GradientStop Color="Black" Offset="0.05"/>
-                        <GradientStop Color="#FFD7D7D7" Offset="0.05"/>
-                    </LinearGradientBrush>
-                </Border.Background>
-
-                <Grid x:Name="TrackListElementGrid" 
-              Style="{StaticResource TrackGridStyle}" 
-              MouseDown="TrackItem_MouseDown" 
-              Cursor="Hand">
-                    <StackPanel Orientation="Horizontal" Margin="10,0,8,0" VerticalAlignment="Center">
-                        <TextBlock Text="{Binding NumberLabel}" Foreground="#FF8E8E8E" FontFamily="Bahnschrift Light" FontSize="13" VerticalAlignment="Center"/>
-                        <TextBlock Text="{Binding Name}" Foreground="White" FontFamily="Bahnschrift" FontSize="15" VerticalAlignment="Center" ToolTip="{Binding Tooltip}" TextTrimming="CharacterEllipsis"/>
-                    </StackPanel>
-                </Grid>
-            </Border>
+            <DockPanel Height="34" Margin="8,0" ToolTip="{Binding Track.Path}">
+                <TextBlock DockPanel.Dock="Left" Text="{Binding ListNumber}" Foreground="#FFACACAC"
+                           FontFamily="Bahnschrift Light" FontSize="13" VerticalAlignment="Center"/>
+                <TextBlock DockPanel.Dock="Right" Text="◆" Foreground="#FF87CCAA" Margin="5,0,0,0" VerticalAlignment="Center"
+                           FontSize="10" ToolTip="Pinned" Visibility="{Binding Track.IsPinned, Converter={StaticResource BooleanToVisibility}}"/>
+                <TextBlock DockPanel.Dock="Right" Text="↔" Foreground="#FF87CCAA" Margin="5,0,0,0" VerticalAlignment="Center"
+                           ToolTip="Permanently linked" Visibility="{Binding Track.IsLinked, Converter={StaticResource BooleanToVisibility}}"/>
+                <TextBlock Text="{Binding Track.Name}" Foreground="White" FontFamily="Bahnschrift" FontSize="15"
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+            </DockPanel>
         </DataTemplate>
+        <Style x:Key="TrackListStyle" TargetType="ListBox">
+            <Setter Property="Background" Value="{StaticResource PlayerWindowBackground}"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="SelectionMode" Value="Extended"/>
+            <Setter Property="ItemTemplate" Value="{StaticResource TrackListElementTemplate}"/>
+            <Setter Property="ItemContainerStyle" Value="{StaticResource TrackListRowStyle}"/>
+            <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
+            <Setter Property="VirtualizingPanel.VirtualizationMode" Value="Recycling"/>
+            <Setter Property="VirtualizingPanel.ScrollUnit" Value="Pixel"/>
+        </Style>
         <Style x:Key="TrayMenuItemStyle" TargetType="MenuItem">
             <Setter Property="Foreground" Value="White"/>
             <Setter Property="FontFamily" Value="Bahnschrift"/>
@@ -123,6 +97,30 @@
                                 <Setter Property="Foreground" Value="#FF6A6A6A"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="TrackContextMenu" TargetType="ContextMenu">
+            <Style.Resources>
+                <Style TargetType="MenuItem" BasedOn="{StaticResource TrayMenuItemStyle}"/>
+                <Style TargetType="Separator">
+                    <Setter Property="Margin" Value="8,3"/>
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="Separator">
+                                <Border Background="#FF333333" Height="1"/>
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </Style>
+            </Style.Resources>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ContextMenu">
+                        <Border Background="#FF101010" BorderBrush="#FF484848" BorderThickness="1" CornerRadius="4" Padding="4">
+                            <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle"/>
+                        </Border>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
@@ -154,26 +152,55 @@
             <MenuItem Header="Exit" Style="{StaticResource TrayMenuItemStyle}" Click="TrayExit_Click"/>
         </ContextMenu>
     </Window.Resources>
-    <Grid>
+    <Grid x:Name="MainLayout" ClipToBounds="True" UseLayoutRounding="True"
+          PreviewMouseMove="TrackGesture_Move" PreviewMouseLeftButtonUp="TrackGesture_LeftUp"
+          LostMouseCapture="TrackGesture_LostCapture">
         <Grid.ColumnDefinitions>
-            <ColumnDefinition x:Name="PlaylistColumn" Width="200" MinWidth="200"/>
+            <ColumnDefinition x:Name="TracklistColumn" Width="225" MinWidth="200"/>
             <ColumnDefinition Width="*"/>
+            <ColumnDefinition x:Name="PlaylistColumn" Width="Auto"/>
         </Grid.ColumnDefinitions>
         <Grid Grid.Column="1">
             <Grid.RowDefinitions>
                 <RowDefinition Height="*"/>
-                <RowDefinition Height="90"/>
+                <RowDefinition Height="94"/>
             </Grid.RowDefinitions>
-            <Border Background="#FF080808" Grid.Row="0">
+            <Border Background="{StaticResource PlayerWindowBackground}" Grid.Row="0">
                 <Grid>
-                    <local:TracksMap x:Name="MapOverlay"/>
+                    <local:TracksMap x:Name="MapOverlay" SizeChanged="MapOverlay_SizeChanged"/>
+                    <Button x:Name="TrackFeedbackButton" Content="Rate similarity" Click="TrackFeedback_Click"
+                            Style="{StaticResource PlayerButton}"
+                            IsEnabled="False" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12,10,0,0"
+                            Padding="10,5"
+                            Panel.ZIndex="8" ToolTip="Mark tracks close to or far from the current track"/>
+                    <Button x:Name="TogglePlaylist" Content="Playlist ›" Click="TogglePlaylist_Click"
+                            Style="{StaticResource PlayerButton}" HorizontalAlignment="Right" VerticalAlignment="Top"
+                            Margin="0,10,51,0" Padding="8,5" Panel.ZIndex="8"/>
+                    <Border x:Name="SimilarityPrompt" Visibility="Collapsed" Panel.ZIndex="8"
+                            HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="12,0,12,32"
+                            Padding="10,8" Background="#FF121212" BorderBrush="{StaticResource PlayerPaneBorder}" TextElement.Foreground="White" MaxWidth="400"
+                            BorderThickness="1" CornerRadius="8">
+                        <StackPanel>
+                            <TextBlock Text="Does this track sound similar?" Foreground="White"
+                                       TextWrapping="Wrap" FontWeight="SemiBold"/>
+                            <TextBlock x:Name="SimilarityCandidate" Margin="0,2,0,6" TextTrimming="CharacterEllipsis"/>
+                            <local:TrackPreview x:Name="SuggestionPreview" Width="255"/>
+                            <WrapPanel Margin="0,4,0,0">
+                                <Button Content="Positive" Tag="Positive" Click="SimilarityAnswer_Click"
+                                        Style="{StaticResource PlayerButton}" Margin="0,2,5,0"/>
+                                <Button Content="Negative" Tag="Negative" Click="SimilarityAnswer_Click"
+                                        Style="{StaticResource PlayerButton}" Margin="0,2,5,0"/>
+                                <Button Content="Skip" Click="SkipSimilarity_Click" Style="{StaticResource PlayerButton}" Margin="0,2,0,0"/>
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
                     <Border x:Name="CanvasHoverNamePanel"
                             Visibility="Collapsed"
                             VerticalAlignment="Bottom" HorizontalAlignment="Center"
                             Margin="0,0,0,12" Padding="16,8"
-                            Background="#E8101010" BorderBrush="#FFD7D7D7"
+                            Background="#F2101010" BorderBrush="{StaticResource PlayerPaneBorder}"
                             BorderThickness="1" CornerRadius="8"
-                            IsHitTestVisible="False" Panel.ZIndex="7">
+                            IsHitTestVisible="False" Panel.ZIndex="9">
                         <TextBlock x:Name="CanvasHoverNameText"
                                    Foreground="White" FontFamily="Bahnschrift" FontSize="14"
                                    TextAlignment="Center" TextWrapping="Wrap" MaxWidth="420"/>
@@ -181,20 +208,25 @@
                     <Border x:Name="CanvasSettingsButton"
                             HorizontalAlignment="Right" VerticalAlignment="Top"
                             Margin="0,10,12,0" Width="32" Height="32"
-                            Background="#FF101010" BorderBrush="#FFD7D7D7"
+                            Background="#FF101010" BorderBrush="{StaticResource PlayerControlBorder}"
                             BorderThickness="1" CornerRadius="6"
                             Cursor="Hand" Panel.ZIndex="8"
                             MouseUp="CanvasSettingsButton_MouseUp"
                             ToolTip="Canvas settings">
-                        <Image Source="/Res/Music.png" Width="16" Height="16" Stretch="Uniform"
-                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        <Rectangle Width="15" Height="15" Fill="#FFB9BEBB" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Rectangle.OpacityMask><ImageBrush ImageSource="/Res/Music.png" Stretch="Uniform"/></Rectangle.OpacityMask>
+                        </Rectangle>
                     </Border>
                     <Border x:Name="CanvasSettingsPanel"
                             Visibility="Collapsed"
                             VerticalAlignment="Top" HorizontalAlignment="Right"
                             Margin="0,50,12,0" Padding="14,12" Width="250"
-                            Background="#F2101010" BorderBrush="#FFD7D7D7"
+                            Background="#FF121212" BorderBrush="{StaticResource PlayerPaneBorder}"
                             BorderThickness="1" CornerRadius="8" Panel.ZIndex="8">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <ScrollViewer.Resources>
+                                <Style TargetType="ScrollBar" BasedOn="{StaticResource TrackScrollBar}"/>
+                            </ScrollViewer.Resources>
                         <StackPanel>
                             <CheckBox x:Name="HideFilteredPointsCheck"
                                       Content="Hide points when searching"
@@ -215,7 +247,7 @@
                                    PlacementTarget="{Binding ElementName=PointSizeHit}"
                                    Placement="Bottom" StaysOpen="False"
                                    AllowsTransparency="True" HorizontalOffset="-40">
-                                <Border Background="#FF101010" BorderBrush="#FFD7D7D7"
+                                 <Border Background="#FF101010" BorderBrush="{StaticResource PlayerControlBorder}"
                                         BorderThickness="1" CornerRadius="6" Padding="12,10" Width="180">
                                     <Grid x:Name="PointSizeSliderBar" Height="20" Background="Transparent" Cursor="Hand"
                                           MouseDown="PointSizeSlider_MouseDown"
@@ -237,9 +269,29 @@
                                       Content="Show name on hover"
                                       Foreground="White" FontFamily="Bahnschrift" FontSize="13"
                                       Checked="CanvasSetting_Changed" Unchecked="CanvasSetting_Changed"/>
+                            <CheckBox x:Name="AskForSimilarityCheck" Content="Ask for similarity ratings" Foreground="White"
+                                      Margin="0,10,0,0" Checked="CanvasSetting_Changed" Unchecked="CanvasSetting_Changed"/>
+                            <CheckBox x:Name="LearnFromSwitchesCheck" Content="Learn from manual track switches" Foreground="White"
+                                      Margin="0,7,0,0" Checked="CanvasSetting_Changed" Unchecked="CanvasSetting_Changed"/>
+                            <Border Margin="0,12,0,0" Padding="8,7"
+                                    Background="#FF1A1A1A" BorderBrush="{StaticResource PlayerControlBorder}"
+                                    BorderThickness="1" CornerRadius="4" Cursor="Hand"
+                                    MouseUp="ClearTrackCache_MouseUp">
+                                <TextBlock Text="Clear track cache"
+                                           Foreground="White" FontFamily="Bahnschrift" FontSize="13"
+                                           HorizontalAlignment="Center"/>
+                            </Border>
+                            <UniformGrid Columns="2" Margin="0,9,0,0">
+                                <Button Content="Export model…" Click="ShareExport_Click" Style="{StaticResource PlayerButton}" Margin="0,0,4,4"/>
+                                <Button Content="Import model…" Click="ShareImport_Click" Style="{StaticResource PlayerButton}" Margin="0,0,0,4"/>
+                                <Button Content="Export genres…" Tag="Genres" Click="ShareExport_Click" Style="{StaticResource PlayerButton}" Margin="0,0,4,0"/>
+                                <Button Content="Import genres…" Tag="Genres" Click="ShareImport_Click" Style="{StaticResource PlayerButton}"/>
+                            </UniformGrid>
+                            <Button Content="Genres and presets…" Click="ManageGenres_Click" Style="{StaticResource PlayerButton}" Margin="0,7,0,0"/>
                         </StackPanel>
+                        </ScrollViewer>
                     </Border>
-                    <Border x:Name="NowLoadingGrid" Visibility="Hidden" BorderBrush="Azure" BorderThickness="2" CornerRadius="10" VerticalAlignment="Center" HorizontalAlignment="Center" Height="96" Width="300" Panel.ZIndex="5" Background="#E0080808">
+                    <Border x:Name="NowLoadingGrid" Visibility="Hidden" BorderBrush="{StaticResource PlayerControlBorder}" BorderThickness="1" CornerRadius="8" VerticalAlignment="Center" HorizontalAlignment="Center" Height="96" Width="300" Panel.ZIndex="5" Background="#FF121212">
                         <Grid>
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="28"/>
@@ -255,8 +307,10 @@
                     </Border>
                 </Grid>
             </Border>
-            <Border Background="Black" Grid.Row="1" CornerRadius="13,13,0,0" BorderThickness="2,2,2,1" BorderBrush="#FFD7D7D7" Margin="5,0,5,0">
-                <Grid HorizontalAlignment="Center" Width="400" Margin="0,6,0,0">
+            <Border Background="#FF121212" Grid.Row="1" CornerRadius="8,8,0,0" BorderThickness="1"
+                    BorderBrush="{StaticResource PlayerPaneBorder}" Margin="5,0,5,0">
+                <Grid>
+                <Grid MaxWidth="430" Margin="10,6,10,0">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="32"/>
                         <RowDefinition Height="33"/>
@@ -264,21 +318,32 @@
                     </Grid.RowDefinitions>
                     <Grid Grid.Row="0" HorizontalAlignment="Center">
                         <Image Name="BackButton"  VerticalAlignment="Center" Cursor="Hand" Height="20" Source="/Res/Back.png" Margin="0,0,60,0" MouseUp="BackButton_MouseUp"/>
-                        <Image x:Name="PlayButton" VerticalAlignment="Center" Cursor="Hand" Source="/Play.png" Height="20" MouseUp="PlayButton_MouseUp"/>
+                        <Image x:Name="PlayButton" VerticalAlignment="Center" Cursor="Hand" Source="/Res/Play.png" Height="20" MouseUp="PlayButton_MouseUp"/>
                         <Image Name="ForwardButton"  VerticalAlignment="Center" Cursor="Hand" Height="20" Source="/Res/Forward.png" Margin="60,0,0,0" MouseUp="ForwardButton_MouseUp"/>
                     </Grid>
-                    <Label x:Name="CurrentTrackNameLabel" Foreground="White" Padding="8,0,8,0" Content="Track name" Grid.Row="1" HorizontalContentAlignment="Center" FontFamily="Bahnschrift SemiCondensed" FontSize="20" VerticalContentAlignment="Center" ClipToBounds="True"/>
-                    <Label x:Name="TrackElapsedLabel" Grid.Row="2" Content="0:00" Foreground="White" Padding="0,0,0,0" FontFamily="Bahnschrift SemiCondensed" Margin="13,-5,0,0" HorizontalAlignment="Left" FontSize="14"/>
-                    <StackPanel x:Name="VolumeIconPanel" Grid.Row="2"
+                    <Grid Grid.Row="1" Margin="8,0" Grid.IsSharedSizeScope="True">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" SharedSizeGroup="PlayerTitleGutter"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto" SharedSizeGroup="PlayerTitleGutter"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="CurrentTrackNumberLabel" Foreground="#FFACACAC"
+                                   FontFamily="Bahnschrift SemiCondensed" FontSize="17" VerticalAlignment="Center"/>
+                        <Label x:Name="CurrentTrackNameLabel" Grid.Column="1" Foreground="White" Padding="5,0"
+                               HorizontalContentAlignment="Center" VerticalContentAlignment="Center" ClipToBounds="True"
+                               FontFamily="Bahnschrift SemiCondensed" FontSize="20" SizeChanged="CurrentTrackName_SizeChanged"/>
+                    </Grid>
+                    <DockPanel Grid.Row="2" Margin="0,-5,0,0">
+                    <StackPanel x:Name="VolumeIconPanel" DockPanel.Dock="Left"
                                 HorizontalAlignment="Left" VerticalAlignment="Center"
-                                Margin="-8,-12,0,0" Width="16" Orientation="Vertical"
+                                Margin="0,0,5,0" Width="16" Orientation="Vertical"
                                 MouseEnter="VolumeIcon_MouseEnter" MouseLeave="VolumeIcon_MouseLeave">
                         <Popup x:Name="VolumePopup" Placement="Top"
                                PlacementTarget="{Binding ElementName=VolumeIconPanel}"
                                HorizontalOffset="-4"
                                StaysOpen="True" AllowsTransparency="True">
                             <Border x:Name="VolumePopupBorder"
-                                    Background="Black" BorderBrush="#FFD7D7D7"
+                                    Background="#FF121212" BorderBrush="{StaticResource PlayerControlBorder}"
                                     BorderThickness="1" CornerRadius="4"
                                     Padding="4" Width="30" Height="110"
                                     MouseLeave="VolumePopup_MouseLeave">
@@ -302,12 +367,96 @@
                         </Popup>
                         <Image Source="/Res/Music.png" Width="16" Height="16" Cursor="Hand" VerticalAlignment="Center"/>
                     </StackPanel>
-                    <Grid x:Name="TrackTimelineBar" Width="300" Height="20" Background="Transparent" 
+                    <Label x:Name="TrackElapsedLabel" DockPanel.Dock="Left" Content="0:00" Foreground="White" Padding="0"
+                           FontFamily="Bahnschrift SemiCondensed" FontSize="14" VerticalAlignment="Center"/>
+                    <Button x:Name="TrackProfileButton" DockPanel.Dock="Right" Content="Genre" Click="TrackProfile_Click"
+                            Style="{StaticResource PlayerButton}" Margin="8,0,0,0" Padding="6,1" MinHeight="20"
+                            VerticalAlignment="Center" IsEnabled="False" ToolTip="Rate the current track's genres and tempo"/>
+                    <Popup x:Name="TrackProfilePopup" PlacementTarget="{Binding ElementName=TrackProfileButton}"
+                           Placement="Top" AllowsTransparency="True" StaysOpen="True" VerticalOffset="-6">
+                        <Border Width="335" Padding="10" CornerRadius="6" Background="#FF121212"
+                                BorderBrush="{StaticResource PlayerControlBorder}" BorderThickness="1"
+                                TextElement.Foreground="{StaticResource PlayerControlText}" TextElement.FontFamily="Bahnschrift">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,5">
+                                    <Button DockPanel.Dock="Right" Content="×" Width="23" Padding="0" Click="CloseTrackProfile_Click"
+                                            Style="{StaticResource PlayerButton}" Margin="5,0,0,0" AutomationProperties.Name="Close track genres"/>
+                                    <TextBlock x:Name="TrackProfileTitle" FontSize="14" FontWeight="SemiBold"
+                                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                </DockPanel>
+                                <DockPanel Margin="0,0,0,5">
+                                    <Button DockPanel.Dock="Right" Content="Manage…" Click="ManageGenres_Click"
+                                            Style="{StaticResource PlayerButton}" Margin="5,0,0,0"/>
+                                    <ComboBox x:Name="ProfilePresetPicker" Style="{StaticResource PlayerTrackPicker}" DisplayMemberPath="Name"
+                                              SelectionChanged="ProfilePreset_Changed" AutomationProperties.Name="Genre presets"/>
+                                </DockPanel>
+                                <Grid Margin="0,0,0,5">
+                                        <TextBox x:Name="ProfileGenreInput" Style="{StaticResource PlayerTextBox}" MaxLength="60"
+                                                 TextChanged="ProfileGenreInput_Changed" AutomationProperties.Name="Filter genre sliders"/>
+                                        <TextBlock Text="Find a genre" Foreground="#FF858585" Margin="7,0,0,0"
+                                                   IsHitTestVisible="False" VerticalAlignment="Center">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Text, ElementName=ProfileGenreInput}" Value="">
+                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                </Grid>
+                                <ScrollViewer MaxHeight="221" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                    <ScrollViewer.Resources>
+                                        <Style TargetType="ScrollBar" BasedOn="{StaticResource TrackScrollBar}"/>
+                                    </ScrollViewer.Resources>
+                                    <ItemsControl x:Name="ProfileSliders">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Grid Height="23">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="132"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="20"/>
+                                                        <ColumnDefinition Width="25"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="{Binding Name}" ToolTip="{Binding Name}"
+                                                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                    <Slider x:Name="GradeSlider" Grid.Column="1" Minimum="0" Maximum="5" TickFrequency="1"
+                                                            IsSnapToTickEnabled="True" IsMoveToPointEnabled="True" SmallChange="1" LargeChange="1"
+                                                            Style="{StaticResource PlayerPreviewSlider}" VerticalAlignment="Center"
+                                                            Value="{Binding Value, Mode=OneWay}" ValueChanged="ProfileGrade_Changed"
+                                                            AutomationProperties.Name="{Binding Name}"/>
+                                                    <TextBlock Grid.Column="2" Text="{Binding Value, ElementName=GradeSlider, StringFormat={}{0:0}}"
+                                                               HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                                    <Button Grid.Column="3" Content="↶" Click="ResetProfileGrade_Click"
+                                                            Style="{StaticResource PlayerButton}" MinHeight="17" Height="19" Padding="1"
+                                                            Margin="4,0,0,0" IsEnabled="{Binding IsOverride}"
+                                                            Visibility="{Binding HasPreset, Converter={StaticResource BooleanToVisibility}}"
+                                                            ToolTip="Use the preset value" AutomationProperties.Name="Reset to preset value"/>
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+                                <TextBlock x:Name="ProfileStatus" Foreground="#FFB6B6B6" TextWrapping="Wrap"
+                                           AutomationProperties.LiveSetting="Polite"/>
+                                <DockPanel Margin="0,6,0,0">
+                                    <Button DockPanel.Dock="Right" Content="Save" Click="TrackProfileSave_Click"
+                                            Style="{StaticResource PlayerPrimaryButton}"/>
+                                    <TextBlock Text="0 Unrated · 5 Strongest / fastest" Foreground="#FFACACAC" VerticalAlignment="Center"/>
+                                </DockPanel>
+                            </StackPanel>
+                        </Border>
+                    </Popup>
+                    <Label x:Name="TrackDurationLabel" DockPanel.Dock="Right" Content="0:00" Foreground="White" Padding="0"
+                           FontFamily="Bahnschrift SemiCondensed" FontSize="14" VerticalAlignment="Center"/>
+                    <Grid x:Name="TrackTimelineBar" Height="20" Background="Transparent"
                           MouseDown="Slider_MouseDown" 
                           MouseMove="Slider_MouseMove"
-                          Grid.Row="2" Cursor="Hand"
-                          VerticalAlignment="Top"
-                          Margin="0,-7,0,0">
+                          SizeChanged="TrackTimeline_SizeChanged" Cursor="Hand" Margin="10,0"
+                          VerticalAlignment="Center">
                         <Border Background="#FF464646" Height="4" CornerRadius="2" VerticalAlignment="Center"/>
 
                         <Border x:Name="PartProgress" Background="#1DB954" Height="4" CornerRadius="2" 
@@ -319,32 +468,111 @@
                                 </Ellipse.RenderTransform>
                             </Ellipse>
                         </Canvas>
-                        <Label x:Name="TrackDurationLabel" Content="0:00" Foreground="White" Padding="0,0,0,0" FontFamily="Bahnschrift SemiCondensed" Margin="0,2,-113,0" HorizontalAlignment="Right" FontSize="14" Grid.RowSpan="2" Width="100"/>
                     </Grid>
+                    </DockPanel>
+                </Grid>
+                <Button x:Name="EditTrackButton" Content="✎" Click="EditTrack_Click"
+                        HorizontalAlignment="Right" VerticalAlignment="Top" Width="24" Height="24" Padding="0" Margin="0,3,4,0"
+                        IsEnabled="False" ToolTip="Edit track" AutomationProperties.Name="Edit track">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource PlayerButton}">
+                            <Setter Property="Background" Value="Transparent"/>
+                            <Setter Property="BorderBrush" Value="Transparent"/>
+                            <Setter Property="Foreground" Value="#FF878B88"/>
+                        </Style>
+                    </Button.Style>
+                </Button>
                 </Grid>
             </Border>
         </Grid>
-        <Border x:Name="PlaylistPanel" Grid.Column="0" Padding="0,1,2,1" Background="#FFD7D7D7">
-            <Grid Background="Black">
+        <Border Grid.Column="0" BorderThickness="0,0,1,0" BorderBrush="{StaticResource PlayerPaneBorder}">
+            <DockPanel>
+            <Border DockPanel.Dock="Bottom" Height="2" Background="White"/>
+            <Grid Background="{StaticResource PlayerWindowBackground}">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="40"/>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
-                <Border Grid.Row="0" Padding="0,0,0,1" Background="Black" BorderBrush="White" BorderThickness="0,0,0,2">
+                <Border Grid.Row="0" Background="#FF121212" BorderBrush="{StaticResource PlayerPaneBorder}" BorderThickness="0,0,0,1">
                     <Grid>
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="8,0,0,0">
-                            <Image x:Name="DirIcon" Source="/Dir.png" Cursor="Hand" Width="20" Height="20" Margin="0,0,8,0" MouseUp="AddFolder_MouseUp" ToolTip="Add folder"/>
-                            <Image x:Name="AddTrackButton" Source="/Res/Plus.png" Cursor="Hand" Width="20" Height="20" MouseUp="AddTrack_MouseUp" ToolTip="Add track"/>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="5,0,0,0">
+                            <Button Click="AddFolder_Click" Style="{StaticResource PlayerToolbarIconButton}" Margin="0,0,2,0"
+                                    ToolTip="Add folder" AutomationProperties.Name="Add folder">
+                                <BitmapImage UriSource="/Res/Dir.png"/>
+                            </Button>
+                            <Button Click="AddTrack_Click" Style="{StaticResource PlayerToolbarIconButton}"
+                                    ToolTip="Add track" AutomationProperties.Name="Add track">
+                                <BitmapImage UriSource="/Res/Plus.png"/>
+                            </Button>
                         </StackPanel>
-                        <Label Foreground="White" Content="Playlist" FontFamily="Bahnschrift" FontSize="18" Background="{x:Null}" VerticalAlignment="Center" HorizontalAlignment="Center"/>
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,8,0">
-                            <Image x:Name="PurgeButton" Source="/Res/Purge.png" Cursor="Hand" Width="20" Height="20" Margin="0,0,8,0" MouseUp="PurgePlaylist_MouseUp" ToolTip="Clear playlist"/>
-                            <Image x:Name="TopestModeButton" Source="/Res/Topmost.png" Cursor="Hand" Width="20" Height="20" MouseUp="TopestModeButtonClicked" ToolTip="Always on top"/>
+                        <Label Foreground="White" Content="Tracklist" FontFamily="Bahnschrift" FontSize="18" Background="{x:Null}" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,5,0">
+                            <Button Click="PurgeTracklist_Click" Style="{StaticResource PlayerToolbarIconButton}" Margin="0,0,2,0"
+                                    ToolTip="Clear tracklist" AutomationProperties.Name="Clear tracklist">
+                                <BitmapImage UriSource="/Res/Purge.png"/>
+                            </Button>
+                            <Button x:Name="TopestModeButton" Click="TopestModeButtonClicked" Style="{StaticResource PlayerToolbarIconButton}"
+                                    ToolTip="Always on top" AutomationProperties.Name="Always on top">
+                                <BitmapImage UriSource="/Res/Topmost.png"/>
+                            </Button>
                         </StackPanel>
                     </Grid>
                 </Border>
-                <Border Grid.Row="1" Padding="8,6,8,6" Background="Black" BorderBrush="#FF2A2A2A" BorderThickness="0,0,0,1">
+                <Border Grid.Row="1" Padding="8,6,8,6" Background="{StaticResource PlayerWindowBackground}" BorderBrush="#FF242424" BorderThickness="0,0,0,1">
+                    <DockPanel>
+                        <Button x:Name="GenreSearchButton" DockPanel.Dock="Right" Content="Genre" Click="GenreSearch_Click"
+                                Style="{StaticResource PlayerButton}" Margin="4,0,0,0" Padding="5,2" MinHeight="22"
+                                ToolTip="Filter Tracklist by genre"/>
+                        <Popup x:Name="GenreSearchPopup" Placement="Bottom" PlacementTarget="{Binding ElementName=GenreSearchButton}"
+                               StaysOpen="True" AllowsTransparency="True" VerticalOffset="4">
+                            <Border Width="190" Padding="3" CornerRadius="4" Background="#FF121212"
+                                    BorderBrush="{StaticResource PlayerControlBorder}" BorderThickness="1">
+                                <DockPanel>
+                                <DockPanel DockPanel.Dock="Top" Margin="3,0,0,2">
+                                    <Button DockPanel.Dock="Right" Content="×" Width="23" Padding="0" Click="CloseGenreSearch_Click"
+                                            Style="{StaticResource PlayerButton}" AutomationProperties.Name="Close genre filter"/>
+                                    <TextBlock Text="Filter by genre" VerticalAlignment="Center" Foreground="{StaticResource PlayerControlText}"/>
+                                </DockPanel>
+                                <ListBox x:Name="GenreSearchList" Background="#FF121212" Foreground="{StaticResource PlayerControlText}"
+                                         BorderThickness="0" MaxHeight="260" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                         SelectionChanged="GenreSearch_SelectionChanged" AutomationProperties.Name="Filter by genre">
+                                    <ListBox.Resources>
+                                        <Style TargetType="ScrollBar" BasedOn="{StaticResource TrackScrollBar}"/>
+                                    </ListBox.Resources>
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding Name}" ToolTip="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                    <ListBox.ItemContainerStyle>
+                                        <Style TargetType="ListBoxItem">
+                                            <Setter Property="Padding" Value="6,4"/>
+                                            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                            <Setter Property="Template">
+                                                <Setter.Value>
+                                                    <ControlTemplate TargetType="ListBoxItem">
+                                                        <Border x:Name="Entry" Background="Transparent" Padding="{TemplateBinding Padding}" CornerRadius="3">
+                                                            <ContentPresenter/>
+                                                        </Border>
+                                                        <ControlTemplate.Triggers>
+                                                            <Trigger Property="IsMouseOver" Value="True">
+                                                                <Setter TargetName="Entry" Property="Background" Value="#FF273A30"/>
+                                                            </Trigger>
+                                                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                                                <Setter TargetName="Entry" Property="Background" Value="#FF273A30"/>
+                                                            </Trigger>
+                                                        </ControlTemplate.Triggers>
+                                                    </ControlTemplate>
+                                                </Setter.Value>
+                                            </Setter>
+                                        </Style>
+                                    </ListBox.ItemContainerStyle>
+                                </ListBox>
+                                </DockPanel>
+                            </Border>
+                        </Popup>
                     <Border Background="#FF101010" BorderBrush="#FF3A3A3A" BorderThickness="1" CornerRadius="3" Padding="6,3">
                         <Grid>
                             <TextBox x:Name="TrackSearchBox"
@@ -358,7 +586,7 @@
                                      VerticalContentAlignment="Center"
                                      FocusVisualStyle="{x:Null}"
                                      Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}"/>
-                            <TextBlock Text="Search..."
+                            <TextBlock Text="Track or genre…"
                                        Foreground="#FF6A6A6A"
                                        FontFamily="Bahnschrift"
                                        FontSize="13"
@@ -368,24 +596,192 @@
                                        Visibility="{Binding SearchPlaceholderVisibility}"/>
                         </Grid>
                     </Border>
+                    </DockPanel>
                 </Border>
-                <ScrollViewer x:Name="TracksScrollViewer" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Grid.Row="2">
-                    <ScrollViewer.Resources>
-                        <Style TargetType="ScrollBar" BasedOn="{StaticResource PlaylistScrollBar}"/>
-                    </ScrollViewer.Resources>
-                    <ItemsControl x:Name="TracksItemsControl" ItemsSource="{Binding TracksView}" ItemTemplate="{StaticResource TrackListElementTemplate}"/>
-                </ScrollViewer>
+                <ListBox x:Name="TracklistItems" Grid.Row="2" Style="{StaticResource TrackListStyle}"
+                         SizeChanged="Tracklist_SizeChanged"
+                         PreviewKeyDown="TrackList_KeyDown" ContextMenuOpening="TrackList_ContextMenuOpening"
+                         PreviewMouseLeftButtonDown="TrackList_LeftDown"
+                         PreviewMouseRightButtonDown="TrackList_RightDown"
+                         SelectionChanged="TrackList_SelectionChanged" ScrollViewer.ScrollChanged="Tracklist_ScrollChanged"
+                         AutomationProperties.Name="Tracklist">
+                    <ListBox.Resources>
+                        <Style TargetType="ScrollBar" BasedOn="{StaticResource TrackScrollBar}"/>
+                    </ListBox.Resources>
+                    <ListBox.ContextMenu>
+                        <ContextMenu Opened="TrackMenu_Opened" Style="{StaticResource TrackContextMenu}">
+                            <MenuItem Header="Play" Tag="Play" Click="TrackMenu_Click"/>
+                            <MenuItem Header="Rate similarity…" Tag="Rate" Click="TrackMenu_Click"/>
+                            <MenuItem Header="Edit track…" Tag="Edit" Click="TrackMenu_Click"/>
+                            <MenuItem Header="Add to current playlist" Tag="Add" Click="TrackMenu_Click"/>
+                            <Separator/>
+                            <MenuItem Header="Pin in tracklist" Tag="Pin" Click="TrackMenu_Click"/>
+                            <MenuItem Header="Unpin from tracklist" Tag="Unpin" Click="TrackMenu_Click"/>
+                            <Separator/>
+                            <MenuItem Header="Link permanently" Tag="Link" Click="TrackMenu_Click"/>
+                            <MenuItem Header="Unlink selected" Tag="Unlink" Click="TrackMenu_Click"/>
+                        </ContextMenu>
+                    </ListBox.ContextMenu>
+                </ListBox>
+                <DockPanel Grid.Row="3" Margin="5,5,5,3">
+                    <Button DockPanel.Dock="Right" Content="+" Width="25" Padding="0" FontSize="15" Margin="4,0,0,0"
+                            Style="{StaticResource PlayerButton}"
+                            VerticalAlignment="Top" Click="AddTab_Click" ToolTip="New tab" AutomationProperties.Name="New tracklist tab"/>
+                    <Button x:Name="FollowTrackButton" DockPanel.Dock="Right" Content="◎" Width="25" Padding="0"
+                            FontSize="15" Margin="4,0,0,0" VerticalAlignment="Top" Click="FollowTrack_Click"
+                            AutomationProperties.Name="Follow playing track">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource PlayerButton}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="True">
+                                        <Setter Property="Background" Value="#FF1F3B2D"/>
+                                        <Setter Property="Foreground" Value="{StaticResource PlayerAccent}"/>
+                                        <Setter Property="BorderBrush" Value="#FF55745F"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
+                    <ListBox x:Name="TracklistTabs" Background="#FF151515" BorderThickness="0" SelectionChanged="Tabs_SelectionChanged"
+                             PreviewMouseRightButtonDown="Tabs_RightClick"
+                             ScrollViewer.VerticalScrollBarVisibility="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                             AutomationProperties.Name="Tracklist tabs">
+                        <ListBox.ItemsPanel>
+                            <ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate>
+                        </ListBox.ItemsPanel>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding Header}" ToolTip="{Binding PositionInfo}" Margin="5,3"/>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem">
+                                <Setter Property="Foreground" Value="White"/>
+                                <Setter Property="Margin" Value="0,0,2,0"/>
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="ListBoxItem">
+                                            <Border x:Name="Tab" Background="#FF262626" CornerRadius="3">
+                                                <ContentPresenter/>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="Tab" Property="Background" Value="#FF424242"/>
+                                                </Trigger>
+                                                <Trigger Property="IsSelected" Value="True">
+                                                    <Setter TargetName="Tab" Property="Background" Value="#FF245840"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                        <ListBox.ContextMenu>
+                            <ContextMenu Opened="TabMenu_Opened" Style="{StaticResource TrackContextMenu}">
+                                <MenuItem Header="Rename tab…" Click="RenameTab_Click"/>
+                                <MenuItem x:Name="CloseTabItem" Header="Close tab" Click="CloseTab_Click"/>
+                            </ContextMenu>
+                        </ListBox.ContextMenu>
+                    </ListBox>
+                </DockPanel>
             </Grid>
+            </DockPanel>
         </Border>
-        <Border x:Name="PlaylistResizeGrip"
+        <Border x:Name="TracklistResizeGrip"
                 Grid.Column="0"
                 Width="6"
                 HorizontalAlignment="Right"
                 Background="Transparent"
                 Cursor="SizeWE"
                 Panel.ZIndex="20"
-                MouseLeftButtonDown="PlaylistResize_MouseDown"
-                MouseMove="PlaylistResize_MouseMove"
-                MouseLeftButtonUp="PlaylistResize_MouseUp"/>
+                MouseLeftButtonDown="TracklistResize_MouseDown"
+                MouseMove="TracklistResize_MouseMove"
+                MouseLeftButtonUp="TracklistResize_MouseUp"/>
+        <Border x:Name="PlaylistPane" Grid.Column="2" BorderBrush="{StaticResource PlayerPaneBorder}" BorderThickness="1,0,0,0"
+                Background="{StaticResource PlayerWindowBackground}" Width="240" ClipToBounds="True">
+            <DockPanel>
+                <Border DockPanel.Dock="Bottom" Height="2" Background="White"/>
+                <Border DockPanel.Dock="Top" Height="40" Background="#FF121212"
+                        BorderBrush="{StaticResource PlayerPaneBorder}" BorderThickness="0,0,0,1" Padding="7,6">
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" Content="+" Width="26" Padding="0" Margin="5,0,0,0" FontSize="15"
+                                Click="AddPlaylist_Click" Style="{StaticResource PlayerButton}" ToolTip="New playlist"
+                                AutomationProperties.Name="New playlist"/>
+                        <Button DockPanel.Dock="Right" Content="✎" Width="26" Padding="0" Margin="5,0,0,0"
+                                Click="RenamePlaylist_Click" Style="{StaticResource PlayerButton}" ToolTip="Rename current playlist"
+                                AutomationProperties.Name="Rename current playlist"/>
+                        <ComboBox x:Name="PlaylistPicker" DisplayMemberPath="Name" Style="{StaticResource PlayerTrackPicker}"
+                                  SelectionChanged="PlaylistPicker_SelectionChanged" AutomationProperties.Name="Playlist"/>
+                    </DockPanel>
+                </Border>
+                <WrapPanel DockPanel.Dock="Top" Margin="6,6,6,4">
+                    <Button x:Name="AddToPlaylist" Content="Add selected" Click="AddToPlaylist_Click" Padding="6,3"
+                            Style="{StaticResource PlayerButton}"
+                            IsEnabled="False" Margin="0,0,5,0" ToolTip="Add the selected tracks from Tracklist"/>
+                    <Button x:Name="RemoveFromPlaylist" Content="Remove" Click="RemoveFromPlaylist_Click" Padding="6,3"
+                            Style="{StaticResource PlayerButton}" IsEnabled="False" Margin="0,0,5,0"/>
+                    <Button x:Name="ClearPlaylist" Content="Clear" Click="ClearPlaylist_Click" Padding="6,3"
+                            Style="{StaticResource PlayerButton}" IsEnabled="False" ToolTip="Remove all tracks from this playlist"/>
+                </WrapPanel>
+                <StackPanel DockPanel.Dock="Bottom" Margin="6">
+                    <TextBlock x:Name="PlaylistStatus" Foreground="#FFD7D7D7" TextWrapping="Wrap" Margin="0,0,0,5"/>
+                    <Button x:Name="TrainPlaylist" Content="Train from playlist" Click="TrainPlaylist_Click" Padding="6,4"
+                            Style="{StaticResource PlayerPrimaryButton}"
+                            IsEnabled="False" ToolTip="Use neighboring tracks as positive pairs for the similarity model"/>
+                </StackPanel>
+                <ListBox x:Name="PlaylistItems" Style="{StaticResource TrackListStyle}" ContextMenuOpening="TrackList_ContextMenuOpening"
+                         PreviewKeyDown="TrackList_KeyDown"
+                         PreviewMouseLeftButtonDown="TrackList_LeftDown"
+                         PreviewMouseRightButtonDown="TrackList_RightDown"
+                         SelectionChanged="TrackList_SelectionChanged"
+                         AutomationProperties.Name="Playlist">
+                    <ListBox.Resources>
+                        <Style TargetType="ScrollBar" BasedOn="{StaticResource TrackScrollBar}"/>
+                    </ListBox.Resources>
+                    <ListBox.ContextMenu>
+                        <ContextMenu Opened="TrackMenu_Opened" Style="{StaticResource TrackContextMenu}">
+                            <MenuItem Header="Play" Tag="Play" Click="TrackMenu_Click"/>
+                            <MenuItem Header="Rate similarity…" Tag="Rate" Click="TrackMenu_Click"/>
+                            <MenuItem Header="Edit track…" Tag="Edit" Click="TrackMenu_Click"/>
+                            <MenuItem Header="Remove from playlist" Tag="Remove" Click="TrackMenu_Click"/>
+                            <MenuItem Header="Move up" Tag="Up" Click="TrackMenu_Click"/>
+                            <MenuItem Header="Move down" Tag="Down" Click="TrackMenu_Click"/>
+                            <Separator/>
+                            <MenuItem Header="Pin in tracklist" Tag="Pin" Click="TrackMenu_Click"/>
+                            <MenuItem Header="Unpin from tracklist" Tag="Unpin" Click="TrackMenu_Click"/>
+                            <Separator/>
+                            <MenuItem Header="Link permanently" Tag="Link" Click="TrackMenu_Click"/>
+                            <MenuItem Header="Unlink selected" Tag="Unlink" Click="TrackMenu_Click"/>
+                        </ContextMenu>
+                    </ListBox.ContextMenu>
+                </ListBox>
+            </DockPanel>
+        </Border>
+        <Thumb x:Name="PlaylistResizeGrip" Grid.Column="2" Width="7" HorizontalAlignment="Left"
+               Cursor="SizeWE" Panel.ZIndex="20" DragStarted="PlaylistResize_Started"
+               DragDelta="PlaylistResize_Dragged" DragCompleted="PlaylistResize_Completed">
+            <Thumb.Template>
+                <ControlTemplate TargetType="Thumb">
+                    <Grid Background="Transparent">
+                        <Border x:Name="Grip" Width="1" HorizontalAlignment="Left" Background="Transparent"/>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Grip" Property="Background" Value="#FF658675"/>
+                        </Trigger>
+                        <Trigger Property="IsDragging" Value="True">
+                            <Setter TargetName="Grip" Property="Background" Value="{StaticResource PlayerAccent}"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Thumb.Template>
+        </Thumb>
+        <Canvas Grid.ColumnSpan="3" IsHitTestVisible="False" Panel.ZIndex="30">
+            <Border x:Name="TransferGhost" Background="#F0212823" BorderBrush="#FF6B947C"
+                    BorderThickness="1" CornerRadius="4" Visibility="Collapsed">
+                <ContentControl x:Name="TransferContent"/>
+            </Border>
+        </Canvas>
     </Grid>
 </Window>

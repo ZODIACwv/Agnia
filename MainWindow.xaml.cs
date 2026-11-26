@@ -15,6 +15,7 @@ using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Hardcodet.Wpf.TaskbarNotification;
@@ -23,7 +24,7 @@ namespace Agnia;
 
 public partial class MainWindow : Window, INotifyPropertyChanged
 {
-    public ObservableCollection<TrackPosition> TracksList { get; init; } = [];
+    public ObservableCollection<TrackPosition> TracksList => _libraryTracks;
     public ICollectionView TracksView { get; }
 
     private TrackPosition? _currentTrack;
@@ -43,30 +44,48 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         {
             if (_searchQuery == value)
                 return;
-            bool wasFiltering = !string.IsNullOrEmpty(_searchQuery);
+            bool wasSearching = !string.IsNullOrWhiteSpace(_searchQuery);
+            bool isSearching = !string.IsNullOrWhiteSpace(value);
+            string? center = null;
+            if (!_syncingWorkspace && _activeTab is { } tab)
+            {
+                if (wasSearching && !isSearching)
+                    center = tab.SearchFocus ?? tab.SelectionAnchor ?? _currentTrack?.Path;
+                if (wasSearching != isSearching)
+                    tab.SearchFocus = null;
+                tab.RevealedTrack = null;
+            }
             _searchQuery = value;
+            _trackSearch = TrackSearch.Parse(value);
+            if (_activeTab is not null)
+                _activeTab.Search = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(SearchPlaceholderVisibility));
-            TracksView.Refresh();
-            UpdateCanvasFilter();
-            if (wasFiltering && string.IsNullOrEmpty(_searchQuery))
-                ScrollToPlayingTrack();
+            RefreshTracklistQuery();
+            if (center is not null && (_activeTab?.FollowPlayback != true || _currentTrack is null))
+                CenterTracklistOn(center);
         }
     }
     private string _searchQuery = string.Empty;
+    private TrackSearch _trackSearch = TrackSearch.Parse(string.Empty);
     public Visibility SearchPlaceholderVisibility =>
         string.IsNullOrEmpty(_searchQuery) ? Visibility.Visible : Visibility.Collapsed;
     private readonly Clasterizer _ctr = new();
     private readonly AudioDispatcher _aud = new();
+    private readonly DispatcherTimer _playbackTimer = new() { Interval = TimeSpan.FromMilliseconds(200) };
     private string? _workingDirectoryPath;
     private Thread? _updatingTracksThread;
     private CancellationTokenSource? _loadCts;
     private bool _isInternalUpdate = false;
-    private const double MinPlaylistWidth = 200;
-    private bool _resizingPlaylist;
+    private const double MinTracklistWidth = 200;
+    private const double MinPlaylistPaneWidth = 200;
+    private const double MinCenterWidth = 330;
+    private bool _resizingTracklist;
+    private double _tracklistResizeStartX;
+    private double _tracklistResizeStartWidth;
     private double _playlistResizeStartX;
     private double _playlistResizeStartWidth;
-    private byte _playlistNameCut = 18;
+    private int _playlistVisibilityRevision;
     private bool _topestMode = false;
     private Vector2 _srcWindowSize = new(0, 0);
     private TaskbarIcon? _trayIcon;
@@ -90,6 +109,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     public MainWindow()
     {
+        _similarity = new SimilarityFeedback(
+            Path.Combine(AppStorage.Root, "SimilarityRatings.json"),
+            _canvasSettings.LearnFromManualSwitches);
         TracksView = CollectionViewSource.GetDefaultView(TracksList);
         TracksView.Filter = MatchesSearch;
 
@@ -98,42 +120,68 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         DataContext = this;
         InitializeTray();
         CurrentTrackNameLabel.Content = "";
-        MapOverlay.TrackClicked += PlayTrack;
+        MapOverlay.TrackClicked += OnMapTrackClicked;
         MapOverlay.TrackHovered += OnMapTrackHovered;
+        SuggestionPreview.ActiveChanged += PreviewActiveChanged;
         ApplyCanvasSettingsToUi();
+        InitializeTracklists();
+        LoadCachedLibrary();
         _canvasSettingsReady = true;
-        _aud.OnTrackChanged += (path) => Dispatcher.InvokeAsync(() => SyncCurrentTrackUi(path));
+        _aud.DispatchPlayback = action => Dispatcher.InvokeAsync(action);
+        _aud.OnTrackChanged += PlaybackChanged;
+        Loaded += (_, _) =>
+        {
+            if (_similarity.Projector() is not null)
+                RefreshPersonalizedMap();
+        };
 
         Slider_SetValue(0);
-        Task.Run(async () => {
-            while (true)
-            {
-                if (_aud.IsPlaying)
-                    await Dispatcher.InvokeAsync(UpdatePlaybackProgress);
-                await Task.Delay(200);
-            }
-        });
+        _playbackTimer.Tick += (_, _) =>
+        {
+            if (_aud.IsPlaying)
+                UpdatePlaybackProgress();
+        };
+        _playbackTimer.Start();
     }
 
-    private void OnWindowInitialized(object sender, EventArgs e)
+    private sealed record CachedLibrary(string ModelCache, List<TrackPosition> Tracks);
+
+    private void LoadCachedLibrary()
     {
         string path = GetTracksCachePath();
         if (File.Exists(path))
         {
-            string data = File.ReadAllText(path);
-            var tempTracksList = JsonConvert.DeserializeObject<ObservableCollection<TrackPosition>>(data);
-            TracksList.Clear();
-            if (tempTracksList is not null)
+            CachedLibrary? library;
+            try
             {
-                foreach (var track in tempTracksList)
-                    TracksList.Add(track);
-                RenumberTracks();
-                TrackCache.Default.Upsert(TracksList);
-                TrackCache.Default.Save();
-                _aud.SetPlaylist(TracksList.Select(t => t.Path).Where(p => p is not null)!);
-                MapOverlay.UpdateMap([.. TracksList]);
-                UpdateTrackNameCuts();
-                UpdateCanvasFilter();
+                string data = File.ReadAllText(path);
+                library = data.TrimStart().StartsWith('[')
+                    ? new CachedLibrary("TracksGlobalCache.json", JsonConvert.DeserializeObject<List<TrackPosition>>(data) ?? [])
+                    : JsonConvert.DeserializeObject<CachedLibrary>(data);
+            }
+            catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+            {
+                Debug.WriteLine($"Failed to load cached tracklist: {ex.Message}");
+                library = null;
+            }
+            if (library is { Tracks: not null })
+            {
+                var tracks = library.Tracks.Where(track => track is not null && File.Exists(track.Path))
+                    .DistinctBy(track => track.Path, TrackPaths).ToList();
+                if (library.ModelCache == ContrastiveEncoder.CacheFileName)
+                {
+                    _similarity.SetTracks(tracks);
+                    ReplaceTrackList(tracks);
+                    TrackCache.Default.Upsert(tracks);
+                    TrackCache.Default.Save();
+                    MapOverlay.UpdateMap(tracks);
+                    UpdateCanvasFilter();
+                }
+                else if (tracks.Count > 0)
+                {
+                    var paths = tracks.Select(track => track.Path!).ToArray();
+                    Dispatcher.InvokeAsync(() => StartTrackUpdate(reset: true, extraFiles: paths, requireComplete: true));
+                }
             }
         }
 
@@ -145,10 +193,11 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                 _workingDirectoryPath = cachedDir;
         }
         ApplyVolume(_canvasSettings.Volume);
-        ApplySavedPlaylistWidth();
+        ApplyPaneVisibility();
     }
 
-    private void StartTrackUpdate(bool reset, IReadOnlyList<string>? extraFiles = null, string? extraDirectory = null)
+    private void StartTrackUpdate(bool reset, IReadOnlyList<string>? extraFiles = null, string? extraDirectory = null,
+        bool requireComplete = false)
     {
         if (_updatingTracksThread is not null)
             return;
@@ -156,34 +205,36 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         _loadCts?.Dispose();
         _loadCts = new CancellationTokenSource();
         CancellationToken token = _loadCts.Token;
-        _updatingTracksThread = new(() => UpdateTracksData(reset, extraFiles, extraDirectory, token));
+        _updatingTracksThread = new(() => UpdateTracksData(reset, extraFiles, extraDirectory, token, requireComplete))
+        {
+            IsBackground = true
+        };
         _updatingTracksThread.Start();
     }
 
-    private void UpdateTracksData(bool reset, IReadOnlyList<string>? extraFiles, string? extraDirectory, CancellationToken token)
+    private void UpdateTracksData(bool reset, IReadOnlyList<string>? extraFiles, string? extraDirectory, CancellationToken token,
+        bool requireComplete)
     {
-        if (reset)
-            _aud.Stop();
-
         List<TrackPosition> tracks = [];
         Dispatcher.Invoke(() =>
         {
+            CancelSimilarityPrompt(resumePreview: !reset);
             NowLoading = string.Empty;
             MapOverlay.Visibility = Visibility.Hidden;
             if (reset)
             {
+                _aud.Stop();
                 ResetPlayerUi();
-                SearchQuery = string.Empty;
             }
             else
             {
                 tracks.AddRange(TracksList);
             }
             NowLoadingGrid.Visibility = Visibility.Visible;
+            UpdatePlaylistActions();
         });
 
         int existingCount = tracks.Count;
-        Debug.WriteLine(NowLoadingGrid.Visibility);
 
         try
         {
@@ -211,15 +262,17 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             }
 
             bool addedNew = tracks.Count > existingCount;
-            if (!addedNew)
+            if (!addedNew || (requireComplete && token.IsCancellationRequested))
             {
                 Dispatcher.Invoke(FinishLoadingUi);
                 return;
             }
 
-            Clasterizer.CalculateCoordinates(tracks);
+            var (project, pairWeight) = Dispatcher.Invoke(() =>
+                _similarity.PrepareForTracks(tracks));
+            Clasterizer.CalculateCoordinates(tracks, project);
             tracks = Clasterizer.NormalizePositions(tracks);
-            tracks = Clasterizer.GetOrderedByDistanceTracks(tracks);
+            tracks = Clasterizer.GetOrderedByDistanceTracks(tracks, project, pairWeight);
 
             Dispatcher.Invoke(() => ApplyLoadedTracks(tracks, reset));
         }
@@ -236,30 +289,18 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private void ApplyLoadedTracks(List<TrackPosition> tracks, bool reset)
     {
-        string? playingPath = _currentTrack?.Path ?? _aud.NowPlaying;
-
-        TracksList.Clear();
-        foreach (var track in tracks)
-            TracksList.Add(track);
-        RenumberTracks();
-
-        var paths = TracksList.Where(t => t.Path != null).Select(t => t.Path!).ToList();
-        _aud.SetPlaylist(paths);
+        _similarity.SetTracks(tracks);
+        ReplaceTrackList(tracks);
 
         TrackCache.Default.Upsert(tracks);
         SaveTracksCache();
-        TracksView.Refresh();
 
         if (reset)
             ResetPlayerUi();
         else
-        {
-            SetPlayingTrack(playingPath);
             UpdateTimeLabels();
-        }
 
         MapOverlay.UpdateMap(tracks);
-        UpdateTrackNameCuts();
         UpdateCanvasFilter();
         FinishLoadingUi();
     }
@@ -267,8 +308,13 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private void FinishLoadingUi()
     {
         MapOverlay.Visibility = Visibility.Visible;
-        DirIcon.Source = new BitmapImage(new(@"pack://application:,,,/Res/Dir.png"));
         NowLoadingGrid.Visibility = Visibility.Hidden;
+        UpdatePlaylistActions();
+        if (_refreshSimilarityAfterLoad)
+        {
+            _refreshSimilarityAfterLoad = false;
+            RefreshPersonalizedMap();
+        }
     }
 
     private void CancelLoading_MouseUp(object sender, MouseButtonEventArgs e)
@@ -279,7 +325,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         NowLoading = "Cancelling";
     }
 
-    private void AddTrack_MouseUp(object sender, MouseButtonEventArgs e)
+    private void AddTrack_Click(object sender, RoutedEventArgs e)
     {
         if (_updatingTracksThread is not null)
             return;
@@ -296,7 +342,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         StartTrackUpdate(reset: false, extraFiles: dialog.FileNames);
     }
 
-    private void AddFolder_MouseUp(object sender, MouseButtonEventArgs e)
+    private void AddFolder_Click(object sender, RoutedEventArgs e)
     {
         if (_updatingTracksThread is not null)
             return;
@@ -311,14 +357,15 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         StartTrackUpdate(reset: false, extraDirectory: dialog.FolderName);
     }
 
-    private void PurgePlaylist_MouseUp(object sender, MouseButtonEventArgs e)
+    private void PurgeTracklist_Click(object sender, RoutedEventArgs e)
     {
         if (_updatingTracksThread is not null)
             return;
 
         _aud.Stop();
         StopMarquee();
-        TracksList.Clear();
+        ReplaceTrackList([]);
+        _similarity.SetTracks([]);
         MapOverlay.UpdateMap([]);
         ResetPlayerUi();
         SearchQuery = string.Empty;
@@ -327,17 +374,37 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private void SaveTracksCache()
     {
-        string dirPath = GetCacheDirectory();
-        if (!Directory.Exists(dirPath))
-            Directory.CreateDirectory(dirPath);
-
-        File.WriteAllText(GetTracksCachePath(), JsonConvert.SerializeObject(TracksList));
+        SaveLibraryCache();
         File.WriteAllText(GetWorkingDirectoryCachePath(), _workingDirectoryPath ?? string.Empty);
         TrackCache.Default.Save();
     }
 
+    private void SaveLibraryCache()
+    {
+        string dirPath = GetCacheDirectory();
+        if (!Directory.Exists(dirPath))
+            Directory.CreateDirectory(dirPath);
+
+        string path = GetTracksCachePath();
+        string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllText(temporary,
+                JsonConvert.SerializeObject(new CachedLibrary(ContrastiveEncoder.CacheFileName, [.. TracksList])));
+            File.Move(temporary, path, overwrite: true);
+        }
+        finally
+        {
+            File.Delete(temporary);
+        }
+    }
+
     private void ResetPlayerUi()
     {
+        CancelPendingPlay();
+        CancelSimilarityPrompt(resumePreview: false);
+        _trackListening.Reset();
+        _transitionSource = null;
         SetPlayingTrack(null);
         _lastTrackPath = null;
 
@@ -351,6 +418,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private void SetPlayingTrack(string? path)
     {
+        var previous = _currentTrack;
         TrackPosition? playing = null;
         foreach (var track in TracksList)
         {
@@ -362,12 +430,27 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                 playing = track;
         }
         _currentTrack = playing;
+        TrackProfileButton.IsEnabled = playing is not null || TrackProfilePopup.IsOpen;
+        UpdatePlaylistRowPlayback();
+        EditTrackButton.IsEnabled = TrackForEditing() is not null;
+        TrackFeedbackButton.IsEnabled = playing is not null && TracksList.Count > 1 &&
+            SimilarityFeedback.ValidVector(playing.Vector32);
+        if (_activeTab?.FollowPlayback == true && !ReferenceEquals(previous, playing) && !_syncingWorkspace &&
+            !string.IsNullOrWhiteSpace(SearchQuery))
+        {
+            RefreshTracklistQuery();
+            return;
+        }
+        UpdateTabPositions();
+        CenterFollowedTrack();
     }
 
     private void SyncCurrentTrackUi(string? path)
     {
         _lastTrackPath = path;
         SetPlayingTrack(path);
+        if (_currentTrack is not null && _aud.IsPlaying && !_trackListening.IsRunning)
+            _trackListening.Start();
 
         if (_currentTrack?.Path is not null)
             StartMarquee(Clasterizer.FormatTrackName(_currentTrack.Path, false));
@@ -381,6 +464,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     {
         Slider_SetValue((float)_aud.Progress);
         UpdateElapsedLabel();
+        CheckSimilarityFeedback();
     }
 
     private void UpdateTimeLabels()
@@ -389,27 +473,24 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         UpdateDurationLabel();
     }
 
-    private bool MatchesSearch(object obj)
-    {
-        if (obj is not TrackPosition track)
-            return false;
-        if (string.IsNullOrWhiteSpace(_searchQuery))
-            return true;
+    private bool MatchesSearch(object obj) =>
+        obj is TrackPosition track && (track.IsPinned || MatchesTracklistQuery(_activeTab, track, _trackSearch));
 
-        string query = _searchQuery.Trim();
-        if (track.Name?.Contains(query, StringComparison.OrdinalIgnoreCase) == true)
+    private bool MatchesTracklistQuery(TracklistTab? tab, TrackPosition track, TrackSearch search) =>
+        (tab is not null && track.Path is { } path &&
+         (TrackPaths.Equals(tab.RevealedTrack, path) || (tab.FollowPlayback && TrackPaths.Equals(_currentTrack?.Path, path)))) ||
+        MatchesQuery(track, search);
+
+    private bool MatchesQuery(TrackPosition track, TrackSearch search)
+    {
+        if (search.Text.Length == 0)
             return true;
-        if (track.Description?.Contains(query, StringComparison.OrdinalIgnoreCase) == true)
-            return true;
-        if (track.Tooltip?.Contains(query, StringComparison.OrdinalIgnoreCase) == true)
-            return true;
-        if (track.Path is not null)
-        {
-            string fileName = Path.GetFileNameWithoutExtension(track.Path);
-            if (fileName.Contains(query, StringComparison.OrdinalIgnoreCase))
-                return true;
-        }
-        return false;
+        bool genreMatches = track.Path is { } path && search.GenreTerm is { } genre &&
+            _similarity.MatchesGenre(path, genre, search.ExactGenre);
+        return search.GenreOnly ? genreMatches : genreMatches ||
+            track.Name?.Contains(search.Text, StringComparison.OrdinalIgnoreCase) == true ||
+            track.Description?.Contains(search.Text, StringComparison.OrdinalIgnoreCase) == true ||
+            track.Tooltip?.Contains(search.Text, StringComparison.OrdinalIgnoreCase) == true;
     }
 
     private void UpdateCanvasFilter()
@@ -423,6 +504,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     {
         HideFilteredPointsCheck.IsChecked = _canvasSettings.HideFilteredPoints;
         ShowNameOnHoverCheck.IsChecked = _canvasSettings.ShowNameOnHover;
+        AskForSimilarityCheck.IsChecked = _canvasSettings.AskForSimilarity;
+        LearnFromSwitchesCheck.IsChecked = _canvasSettings.LearnFromManualSwitches;
         MapOverlay.HideFilteredPoints = _canvasSettings.HideFilteredPoints;
         MapOverlay.PointSize = _canvasSettings.PointSize;
         PointSizeValueLabel.Text = $"{Math.Round(_canvasSettings.PointSize)}";
@@ -431,9 +514,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private void OnMapTrackHovered(TrackPosition? track)
     {
-        if (CanvasSettingsPanel.Visibility == Visibility.Visible
-            || !_canvasSettings.ShowNameOnHover
-            || track is null)
+        if (!_canvasSettings.ShowNameOnHover || track is null)
         {
             CanvasHoverNamePanel.Visibility = Visibility.Collapsed;
             return;
@@ -453,8 +534,6 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         bool open = CanvasSettingsPanel.Visibility != Visibility.Visible;
         CanvasSettingsPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
         PointSizePopup.IsOpen = false;
-        if (open)
-            CanvasHoverNamePanel.Visibility = Visibility.Collapsed;
     }
 
     private void CanvasSetting_Changed(object sender, RoutedEventArgs e)
@@ -463,10 +542,35 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             return;
         _canvasSettings.HideFilteredPoints = HideFilteredPointsCheck.IsChecked == true;
         _canvasSettings.ShowNameOnHover = ShowNameOnHoverCheck.IsChecked == true;
+        _canvasSettings.AskForSimilarity = AskForSimilarityCheck.IsChecked == true;
+        _canvasSettings.LearnFromManualSwitches = LearnFromSwitchesCheck.IsChecked == true;
+        if (!_canvasSettings.AskForSimilarity)
+            CancelSimilarityPrompt();
+        if (_similarity.UseTransitions != _canvasSettings.LearnFromManualSwitches)
+        {
+            _transitionSource = null;
+            _similarity.SetTransitions(_canvasSettings.LearnFromManualSwitches);
+            RefreshPersonalizedMap();
+        }
         MapOverlay.HideFilteredPoints = _canvasSettings.HideFilteredPoints;
         _canvasSettings.Save();
-        if (!_canvasSettings.ShowNameOnHover)
-            CanvasHoverNamePanel.Visibility = Visibility.Collapsed;
+        OnMapTrackHovered(MapOverlay.HoveredTrack);
+    }
+
+    private void ClearTrackCache_MouseUp(object sender, MouseButtonEventArgs e)
+    {
+        TrackCache.Default.Clear();
+
+        try
+        {
+            string playlistCache = GetTracksCachePath();
+            if (File.Exists(playlistCache))
+                File.Delete(playlistCache);
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Failed to delete playlist cache: {ex.Message}");
+        }
     }
 
     private void PointSizeHit_MouseUp(object sender, MouseButtonEventArgs e)
@@ -515,128 +619,159 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         return $"{minutes}:{time.Seconds:D2}";
     }
 
-    private static string GetCacheDirectory() => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "VaDa");
+    private static string GetCacheDirectory() => AppStorage.Root;
 
     private static string GetTracksCachePath() => Path.Combine(GetCacheDirectory(), "TracksListCached.txt");
 
     private static string GetWorkingDirectoryCachePath() => Path.Combine(GetCacheDirectory(), "WorkingDirectory.txt");
 
-    private double SliderReserveWidth => Math.Max(0, MinWidth - MinPlaylistWidth);
+    private double LayoutWidth => MainLayout.ActualWidth > 0 ? MainLayout.ActualWidth : Width - 16;
 
-    private double MaxPlaylistWidth =>
-        Math.Max(MinPlaylistWidth, ActualWidth - SliderReserveWidth);
+    private double MaxTracklistWidth =>
+        Math.Max(MinTracklistWidth, LayoutWidth - MinCenterWidth - PlaylistPane.Width);
 
     private void OnWindowSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        if (e.WidthChanged)
-            ClampPlaylistWidth();
+        if (e.WidthChanged && MainLayout is not null)
+            ApplyPaneWidths(e.NewSize.Width - Math.Max(0, ActualWidth - LayoutWidth));
     }
 
-    private void PlaylistResize_MouseDown(object sender, MouseButtonEventArgs e)
+    private void MapOverlay_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (CanvasSettingsPanel is not null)
+            CanvasSettingsPanel.MaxHeight = Math.Max(70, e.NewSize.Height - 62);
+    }
+
+    private void TracklistResize_MouseDown(object sender, MouseButtonEventArgs e)
     {
         if (e.ChangedButton != MouseButton.Left)
             return;
-        _resizingPlaylist = true;
-        _playlistResizeStartX = e.GetPosition(this).X;
-        _playlistResizeStartWidth = PlaylistColumn.ActualWidth;
+        _resizingTracklist = true;
+        _tracklistResizeStartX = e.GetPosition(this).X;
+        _tracklistResizeStartWidth = TracklistColumn.ActualWidth;
         ((UIElement)sender).CaptureMouse();
         e.Handled = true;
     }
 
-    private void PlaylistResize_MouseMove(object sender, MouseEventArgs e)
+    private void TracklistResize_MouseMove(object sender, MouseEventArgs e)
     {
-        if (!_resizingPlaylist || e.LeftButton != MouseButtonState.Pressed)
+        if (!_resizingTracklist || e.LeftButton != MouseButtonState.Pressed)
             return;
 
-        double dx = e.GetPosition(this).X - _playlistResizeStartX;
-        SetPlaylistWidth(_playlistResizeStartWidth + dx);
+        double dx = e.GetPosition(this).X - _tracklistResizeStartX;
+        SetTracklistWidth(_tracklistResizeStartWidth + dx);
         e.Handled = true;
     }
 
-    private void PlaylistResize_MouseUp(object sender, MouseButtonEventArgs e)
+    private void TracklistResize_MouseUp(object sender, MouseButtonEventArgs e)
     {
-        if (!_resizingPlaylist)
+        if (!_resizingTracklist)
             return;
-        _resizingPlaylist = false;
+        _resizingTracklist = false;
         if (sender is UIElement el && el.IsMouseCaptured)
             el.ReleaseMouseCapture();
         SaveUiState();
         e.Handled = true;
     }
 
-    private void ClampPlaylistWidth()
+    private void SetTracklistWidth(double width)
     {
-        double current = PlaylistColumn.Width.IsAbsolute
-            ? PlaylistColumn.Width.Value
-            : PlaylistColumn.ActualWidth;
-        SetPlaylistWidth(current);
-    }
-
-    private void SetPlaylistWidth(double width)
-    {
-        double clamped = Math.Clamp(width, MinPlaylistWidth, MaxPlaylistWidth);
-        if (Math.Abs(PlaylistColumn.Width.Value - clamped) > 0.5 || !PlaylistColumn.Width.IsAbsolute)
-            PlaylistColumn.Width = new GridLength(clamped);
+        double clamped = Math.Clamp(width, MinTracklistWidth, MaxTracklistWidth);
+        if (Math.Abs(TracklistColumn.Width.Value - clamped) > 0.5 || !TracklistColumn.Width.IsAbsolute)
+            TracklistColumn.Width = new GridLength(clamped);
         _canvasSettings.PlaylistWidth = clamped;
-        UpdateTrackNameCuts(clamped);
     }
 
-    private void ApplySavedPlaylistWidth()
+    private void ApplyPaneWidths(double width)
     {
-        double width = Math.Max(MinPlaylistWidth, _canvasSettings.PlaylistWidth);
-        PlaylistColumn.Width = new GridLength(width);
-        UpdateTrackNameCuts(width);
+        double leftLimit = Math.Max(MinTracklistWidth, width - MinCenterWidth -
+            (_canvasSettings.ShowPlaylist ? MinPlaylistPaneWidth : 0));
+        double left = Math.Clamp(_canvasSettings.PlaylistWidth, MinTracklistWidth, leftLimit);
+        TracklistColumn.Width = new GridLength(left);
+        double rightLimit = Math.Max(MinPlaylistPaneWidth, width - MinCenterWidth - left);
+        PlaylistPane.Width = _canvasSettings.ShowPlaylist
+            ? Math.Clamp(_canvasSettings.PlaylistPaneWidth, MinPlaylistPaneWidth, rightLimit)
+            : 0;
+    }
+
+    private void ApplyPaneVisibility(bool animate = false)
+    {
+        bool show = _canvasSettings.ShowPlaylist;
+        double previous = PlaylistPane.IsVisible ? PlaylistPane.Width : 0;
+        int revision = ++_playlistVisibilityRevision;
+        PlaylistPane.BeginAnimation(WidthProperty, null);
+        MinWidth = show ? 760 : 550;
+        TogglePlaylist.Content = show ? "Playlist ›" : "‹ Playlist";
+        TogglePlaylist.ToolTip = show ? "Hide playlist" : "Show playlist";
+        ApplyPaneWidths(Math.Max(LayoutWidth, MinWidth - 16));
+        double target = PlaylistPane.Width;
+
+        if (!animate || !IsLoaded || !SystemParameters.ClientAreaAnimation || Math.Abs(previous - target) < 1)
+        {
+            Finish();
+            return;
+        }
+
+        PlaylistPane.Visibility = Visibility.Visible;
+        PlaylistPane.IsHitTestVisible = false;
+        PlaylistResizeGrip.Visibility = Visibility.Collapsed;
+        var unfold = new DoubleAnimation(previous, target, TimeSpan.FromMilliseconds(190))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+            FillBehavior = FillBehavior.Stop
+        };
+        unfold.Completed += (_, _) => Finish();
+        PlaylistPane.BeginAnimation(WidthProperty, unfold, HandoffBehavior.SnapshotAndReplace);
+
+        void Finish()
+        {
+            if (revision != _playlistVisibilityRevision)
+                return;
+            PlaylistPane.Visibility = PlaylistResizeGrip.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            PlaylistPane.IsHitTestVisible = show;
+        }
+    }
+
+    private void TogglePlaylist_Click(object sender, RoutedEventArgs e)
+    {
+        _canvasSettings.ShowPlaylist = !_canvasSettings.ShowPlaylist;
+        if (!_canvasSettings.ShowPlaylist && _playingPlaylist is not null)
+        {
+            _playingPlaylist = null;
+            UpdatePlaybackList();
+        }
+        ApplyPaneVisibility(animate: true);
+        SaveUiState();
+    }
+
+    private void PlaylistResize_Started(object sender, System.Windows.Controls.Primitives.DragStartedEventArgs e)
+    {
+        _playlistResizeStartX = Mouse.GetPosition(this).X;
+        _playlistResizeStartWidth = PlaylistColumn.ActualWidth;
+    }
+
+    private void PlaylistResize_Dragged(object sender, System.Windows.Controls.Primitives.DragDeltaEventArgs e)
+    {
+        double width = _playlistResizeStartWidth + _playlistResizeStartX - Mouse.GetPosition(this).X;
+        double maximum = Math.Max(MinPlaylistPaneWidth, LayoutWidth - MinCenterWidth - TracklistColumn.Width.Value);
+        _canvasSettings.PlaylistPaneWidth = Math.Clamp(width, MinPlaylistPaneWidth, maximum);
+        PlaylistPane.Width = _canvasSettings.PlaylistPaneWidth;
+    }
+
+    private void PlaylistResize_Completed(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
+    {
+        if (e.Canceled)
+        {
+            _canvasSettings.PlaylistPaneWidth = _playlistResizeStartWidth;
+            ApplyPaneWidths(LayoutWidth);
+        }
+        SaveUiState();
     }
 
     private void SaveUiState()
     {
-        double width = PlaylistColumn.Width.IsAbsolute
-            ? PlaylistColumn.Width.Value
-            : PlaylistColumn.ActualWidth;
-        _canvasSettings.PlaylistWidth = Math.Clamp(width, MinPlaylistWidth, MaxPlaylistWidth);
         _canvasSettings.Volume = Math.Clamp(_volume, 0f, 1f);
         _canvasSettings.Save();
-    }
-
-    private void UpdateTrackNameCuts(double? playlistWidth = null)
-    {
-        double width = playlistWidth ?? (PlaylistColumn.Width.IsAbsolute
-            ? PlaylistColumn.Width.Value
-            : MinPlaylistWidth);
-        int chars = (int)Math.Round(18.0 * width / MinPlaylistWidth);
-        byte cut = (byte)Math.Clamp(chars, 8, 200);
-        _playlistNameCut = cut;
-
-        foreach (var track in TracksList)
-        {
-            if (track.Path is null)
-                continue;
-            string next = Clasterizer.FormatTrackName(track.Path, true, cut);
-            if (track.Name != next)
-                track.Name = next;
-        }
-    }
-
-    private void RenumberTracks()
-    {
-        for (int i = 0; i < TracksList.Count; i++)
-            TracksList[i].Number = i + 1;
-    }
-
-    private void ScrollToPlayingTrack()
-    {
-        if (_currentTrack is null)
-            return;
-
-        Dispatcher.BeginInvoke(() =>
-        {
-            if (_currentTrack is null)
-                return;
-            if (TracksItemsControl.ItemContainerGenerator.ContainerFromItem(_currentTrack) is FrameworkElement el)
-                el.BringIntoView();
-        }, DispatcherPriority.Background);
     }
 
     private void StartMarquee(string fullName)
@@ -650,12 +785,13 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
 
         _marqueeVisibleLength = CountFittingChars(name);
-        _marqueeOffset = 0;
-        CurrentTrackNameLabel.Content = name.Length <= _marqueeVisibleLength
+        bool fits = name.Length <= _marqueeVisibleLength;
+        CurrentTrackNameLabel.HorizontalContentAlignment = fits ? HorizontalAlignment.Center : HorizontalAlignment.Left;
+        CurrentTrackNameLabel.Content = fits
             ? name
             : WrapSlice(name, 0, _marqueeVisibleLength);
 
-        if (_marqueeVisibleLength >= name.Length)
+        if (fits)
             return;
 
         _marqueeFull = name + new string(' ', 10);
@@ -664,6 +800,12 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         _marqueeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _marqueeTimer.Tick += OnMarqueeTick;
         _marqueeTimer.Start();
+    }
+
+    private void CurrentTrackName_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (e.WidthChanged && _currentTrack?.Path is { } path)
+            StartMarquee(Clasterizer.FormatTrackName(path, false));
     }
 
     private void StopMarquee()
@@ -768,16 +910,27 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private void PlayButton_MouseUp(object sender, MouseButtonEventArgs e)
     {
+        CancelPendingPlay();
+        StopPreview();
+        ToggleMainPlayback();
+    }
+
+    private void ToggleMainPlayback()
+    {
         if (_aud.IsPlaying)
         {
             PlayButton.Source = new BitmapImage(new(@"pack://application:,,,/Res/Play.png"), new());
             _aud.Pause();
+            _trackListening.Stop();
         }
         else
         {
-            PlayButton.Source = new BitmapImage(new(@"pack://application:,,,/Res/Stop.png"), new());
             _aud.Continue();
-            SyncCurrentTrackUi(_aud.NowPlaying);
+            if (_aud.IsPlaying)
+            {
+                _trackListening.Start();
+                PlayButton.Source = new BitmapImage(new(@"pack://application:,,,/Res/Stop.png"));
+            }
         }
     }
 
@@ -787,12 +940,23 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             _aud.Seek(e * _aud.CurrentTrackDuration.Value.TotalSeconds);
     }
 
-    private void BackButton_MouseUp(object sender, MouseButtonEventArgs e) => _aud.Previous();
-    private void ForwardButton_MouseUp(object sender, MouseButtonEventArgs e) => _aud.Next();
+    private void BackButton_MouseUp(object sender, MouseButtonEventArgs e)
+    {
+        CancelPendingPlay();
+        StopPreview();
+        _aud.Previous(manual: true);
+    }
+
+    private void ForwardButton_MouseUp(object sender, MouseButtonEventArgs e)
+    {
+        CancelPendingPlay();
+        StopPreview();
+        _aud.Next(manual: true);
+    }
 
     private void UpdateValue(object sender, MouseEventArgs e)
     {
-        if (e.LeftButton == MouseButtonState.Pressed)
+        if (e.LeftButton == MouseButtonState.Pressed && TrackTimelineBar.ActualWidth > 0)
         {
             double pos = e.GetPosition(TrackTimelineBar).X;
             double width = Math.Max(0, Math.Min(pos, TrackTimelineBar.ActualWidth));
@@ -818,6 +982,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private void Slider_MouseMove(object s, MouseEventArgs e) => UpdateValue(s, e);
 
+    private void TrackTimeline_SizeChanged(object sender, SizeChangedEventArgs e) => Slider_SetValue(_aud.Progress);
+
     private void UpdateElapsedLabel()
     {
         TrackElapsedLabel.Content = FormatPlaybackTime(_aud.CurrentTime);
@@ -830,20 +996,28 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             : "0:00";
     }
 
-    private void TrackItem_MouseDown(object sender, MouseButtonEventArgs e)
+    private void PlayTrack(TrackPosition track, TrackPlaylist? playlist = null, Guid? entryId = null, bool toggleCurrent = false)
     {
-        if (sender is FrameworkElement el && el.DataContext is TrackPosition track)
-            PlayTrack(track);
-    }
-
-    private void PlayTrack(TrackPosition track)
-    {
-        if (track.Path is null)
+        CancelPendingPlay();
+        if (!File.Exists(track.Path))
             return;
 
-        _aud.PlaySpecificTrack(track.Path);
-        UpdateTimeLabels();
-        PlayButton.Source = new BitmapImage(new(@"pack://application:,,,/Res/Stop.png"));
+        StopPreview();
+        if (toggleCurrent && TrackPaths.Equals(track.Path, _aud.NowPlaying) &&
+            (entryId is null || (entryId == _aud.CurrentEntryId && ReferenceEquals(playlist, _playingPlaylist))))
+        {
+            ToggleMainPlayback();
+            return;
+        }
+        if (!ReferenceEquals(_playingPlaylist, playlist))
+        {
+            _playingPlaylist = playlist;
+            UpdatePlaybackList();
+        }
+        if (entryId is { } id)
+            _aud.PlayPlaylistEntry(id);
+        else
+            _aud.PlaySpecificTrack(track.Path!, manual: true);
     }
 
     private float _volume = 0.75f;
@@ -889,11 +1063,16 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     {
         _volume = Math.Clamp(volume, 0f, 1f);
         _aud.Volume = _volume;
+        SuggestionPreview.Volume = _volume;
+        if (_ratingWindow is not null)
+            _ratingWindow.PreviewVolume = _volume;
+        if (_editorWindow is not null)
+            _editorWindow.PreviewVolume = _volume;
         VolumeProgress.Height = _volume * sliderHeight;
         VolumeThumbTransform.Y = (1.0 - _volume) * sliderHeight - 6;
     }
 
-    private void TopestModeButtonClicked(object sender, MouseButtonEventArgs e)
+    private void TopestModeButtonClicked(object sender, RoutedEventArgs e)
     {
         _topestMode = !_topestMode;
         MainWindowForm.Topmost = _topestMode;
@@ -901,13 +1080,13 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         {
             MainWindowForm.WindowState = WindowState.Normal;
             _srcWindowSize = new((float)MainWindowForm.Width, (float)MainWindowForm.Height);
-            TopestModeButton.Source = new BitmapImage(new(@"pack://application:,,,/Res/TopmostHighlighted.png"));
+            TopestModeButton.Foreground = (Brush)FindResource("PlayerAccent");
             MainWindowForm.Width = 0;
             MainWindowForm.Height = 0;
         }
         else
         {
-            TopestModeButton.Source = new BitmapImage(new(@"pack://application:,,,/Res/Topmost.png"));
+            TopestModeButton.ClearValue(Control.ForegroundProperty);
             MainWindowForm.Width = _srcWindowSize.X;
             MainWindowForm.Height = _srcWindowSize.Y;
         }
@@ -949,6 +1128,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private void TrayPlay_Click(object sender, RoutedEventArgs e)
     {
+        CancelPendingPlay();
+        StopPreview();
         if (!_aud.IsPlaying)
         {
             if (_aud.NowPlaying != null)
@@ -962,24 +1143,37 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                     _aud.PlaySpecificTrack(first);
             }
         }
-        PlayButton.Source = new BitmapImage(new(@"pack://application:,,,/Res/Stop.png"), new());
+        if (_aud.IsPlaying && !TrackPaths.Equals(_currentTrack?.Path, _aud.NowPlaying))
+            SyncCurrentTrackUi(_aud.NowPlaying);
+        if (_aud.IsPlaying)
+        {
+            _trackListening.Start();
+            PlayButton.Source = new BitmapImage(new(@"pack://application:,,,/Res/Stop.png"));
+        }
     }
 
     private void TrayStop_Click(object sender, RoutedEventArgs e)
     {
+        CancelPendingPlay();
+        StopPreview(resumePlayback: false);
         _aud.Pause();
+        _trackListening.Stop();
         PlayButton.Source = new BitmapImage(new(@"pack://application:,,,/Res/Play.png"), new());
     }
 
     private void TrayPrev_Click(object sender, RoutedEventArgs e)
     {
-        _aud.Previous();
+        CancelPendingPlay();
+        StopPreview();
+        _aud.Previous(manual: true);
         PlayButton.Source = new BitmapImage(new(@"pack://application:,,,/Res/Stop.png"), new());
     }
 
     private void TrayNext_Click(object sender, RoutedEventArgs e)
     {
-        _aud.Next();
+        CancelPendingPlay();
+        StopPreview();
+        _aud.Next(manual: true);
         PlayButton.Source = new BitmapImage(new(@"pack://application:,,,/Res/Stop.png"), new());
     }
 
@@ -993,12 +1187,16 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private void OnClosing(object sender, System.ComponentModel.CancelEventArgs e)
     {
+        CancelPendingPlay();
+        CancelSimilarityPrompt(resumePreview: !_forceExit);
         SaveUiState();
+        SaveTracklists();
         if (_forceExit)
         {
             _loadCts?.Cancel();
             TrackCache.Default.Upsert(TracksList);
             TrackCache.Default.Save();
+            _playbackTimer.Stop();
             _trayIcon?.Dispose();
             _aud.Dispose();
             return;
@@ -1012,6 +1210,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
         TrackCache.Default.Upsert(TracksList);
         TrackCache.Default.Save();
+        _playbackTimer.Stop();
         _trayIcon?.Dispose();
         _aud.Dispose();
     }

@@ -1,0 +1,57 @@
+<UserControl x:Class="Agnia.TrackPreview"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <UserControl.Resources>
+        <Style x:Key="RangeHandle" TargetType="Thumb">
+            <Setter Property="Width" Value="13"/>
+            <Setter Property="Height" Value="12"/>
+            <Setter Property="Focusable" Value="True"/>
+            <Setter Property="Cursor" Value="SizeWE"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Thumb">
+                        <Grid Background="Transparent">
+                            <Ellipse x:Name="Dot" Width="6" Height="6" Fill="#FF81AB91"/>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Dot" Property="Fill" Value="#FFE0F2E7"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Dot" Property="Fill" Value="#FFE0F2E7"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+    <StackPanel>
+        <ComboBox x:Name="Sources" DisplayMemberPath="Name" SelectionChanged="Sources_SelectionChanged"
+                  Style="{StaticResource PlayerTrackPicker}" AutomationProperties.Name="Track to preview" Margin="0,0,0,5"/>
+        <DockPanel>
+            <Button x:Name="PlayPreview" DockPanel.Dock="Left" Click="PlayPreview_Click" Width="29" Height="27"
+                    Margin="0,0,7,0" Padding="0" Style="{StaticResource PlayerButton}"
+                    AutomationProperties.Name="Play preview" ToolTip="Play preview" IsEnabled="False">
+                <Image x:Name="PlayPreviewIcon" Width="13" Height="13" Source="/Res/Play.png"/>
+            </Button>
+            <TextBlock x:Name="PreviewStatus" DockPanel.Dock="Right" Margin="7,0,0,0" VerticalAlignment="Center"
+                       Foreground="#FFB6B6B6" FontFamily="Bahnschrift SemiCondensed"/>
+            <Grid x:Name="PreviewTimeline" Height="27" SizeChanged="PreviewTimeline_SizeChanged">
+                <Canvas x:Name="RangeLine" Visibility="Hidden" IsHitTestVisible="False">
+                    <Border x:Name="RangeHighlight" Height="1" Background="#FF81AB91" Canvas.Top="16"/>
+                </Canvas>
+                <Slider x:Name="PreviewPosition" IsEnabled="False" Minimum="0" Maximum="1" SmallChange="0.01" LargeChange="0.05"
+                        ValueChanged="PreviewPosition_Changed" Style="{StaticResource PlayerPreviewSlider}"
+                        Margin="0,10,0,0" VerticalAlignment="Bottom" IsMoveToPointEnabled="True"
+                        AutomationProperties.Name="Preview position"/>
+                <Canvas x:Name="RangeHandles" Visibility="Hidden">
+                    <Thumb x:Name="RangeStart" Style="{StaticResource RangeHandle}" DragDelta="RangeHandle_Dragged"
+                           Canvas.Top="7" PreviewKeyDown="RangeHandle_KeyDown" AutomationProperties.Name="Excerpt start"/>
+                    <Thumb x:Name="RangeEnd" Style="{StaticResource RangeHandle}" DragDelta="RangeHandle_Dragged"
+                           Canvas.Top="7" PreviewKeyDown="RangeHandle_KeyDown" AutomationProperties.Name="Excerpt end"/>
+                </Canvas>
+            </Grid>
+        </DockPanel>
+    </StackPanel>
+</UserControl>

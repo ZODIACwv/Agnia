@@ -8,14 +8,14 @@ namespace Agnia.Core;
 
 public class Clasterizer
 {
-    private readonly EncoderInference encoder = new(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "model.onnx"));
+    private readonly Lazy<EncoderInference> legacyEncoder =
+        new(() => new(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "model.onnx")));
 
     public float[] GetPosition(string path)
     {
-        float[] data = [.. AudioCore.ProcessAudio(path)];
-        float[] pos = encoder.GetCoordinates(data);
-
-        return pos;
+        return ContrastiveEncoder.Available
+            ? ContrastiveEncoder.EncodeTrack(path)
+            : legacyEncoder.Value.GetCoordinates(AudioCore.ProcessAudio(path).ToArray());
     }
 
     /// <summary>
@@ -118,17 +118,23 @@ public class Clasterizer
     public static string GetTrackNameKey(string path) =>
         Path.GetFileName(path);
 
+    internal static string GetEmbeddingCacheKey(string path) =>
+        ContrastiveEncoder.Available ? Path.GetFullPath(path) : GetTrackNameKey(path);
+
     private static bool IsMp3(string path) =>
         path.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase);
 
     private TrackPosition? TryProcessTrack(string trackPath)
     {
-        string key = GetTrackNameKey(trackPath);
+        if (!File.Exists(trackPath))
+            return null;
+
+        string key = GetEmbeddingCacheKey(trackPath);
         if (TrackCache.Default.TryGet(key, out var cached))
         {
             return new TrackPosition(cached.Vector32)
             {
-                Name = FormatTrackName(trackPath),
+                Name = FormatTrackName(trackPath, false),
                 Tooltip = trackPath,
                 Path = trackPath,
                 X = cached.X,
@@ -140,7 +146,7 @@ public class Clasterizer
         {
             var track = new TrackPosition(GetPosition(trackPath))
             {
-                Name = FormatTrackName(trackPath),
+                Name = FormatTrackName(trackPath, false),
                 Tooltip = trackPath,
                 Path = trackPath
             };
@@ -154,24 +160,38 @@ public class Clasterizer
         }
     }
 
-    public static List<TrackPosition> GetOrderedByDistanceTracks(List<TrackPosition> allTracks)
+    public static List<TrackPosition> GetOrderedByDistanceTracks(List<TrackPosition> allTracks,
+        Func<TrackPosition, float[]>? project = null, Func<string?, string?, float>? transitionWeight = null)
     {
         if (allTracks.Count <= 1)
             return [.. allTracks];
 
-        List<TrackPosition> remaining = [.. allTracks];
-        List<TrackPosition> output = [remaining[0]];
-        remaining.RemoveAt(0);
+        var vectors = allTracks.Select(t => project?.Invoke(t) ?? t.Vector32).ToArray();
+        var remaining = Enumerable.Range(1, allTracks.Count - 1).ToList();
+        var output = new List<TrackPosition>(allTracks.Count) { allTracks[0] };
+        int current = 0;
+        float Score(int from, int to)
+        {
+            float weight = transitionWeight?.Invoke(allTracks[from].Path, allTracks[to].Path) ?? 1f;
+            return weight == 0f ? float.NegativeInfinity : GetDistance(vectors[from], vectors[to]) * weight;
+        }
 
         while (remaining.Count > 0)
         {
-            var next = GetNeighbors(output.Last(), remaining, 1).First();
-            output.Add(next);
-            int idx = remaining.FindIndex(t => ReferenceEquals(t, next));
-            if (idx >= 0)
-                remaining.RemoveAt(idx);
-            else
-                remaining.RemoveAt(0);
+            int next = 0;
+            float closest = Score(current, remaining[0]);
+            for (int i = 1; i < remaining.Count; i++)
+            {
+                float distance = Score(current, remaining[i]);
+                if (distance < closest)
+                {
+                    closest = distance;
+                    next = i;
+                }
+            }
+            current = remaining[next];
+            output.Add(allTracks[current]);
+            remaining.RemoveAt(next);
         }
 
         return output;
@@ -235,7 +255,7 @@ public class Clasterizer
         return tracks;
     }
 
-    public static void CalculateCoordinates(List<TrackPosition> allTracks)
+    public static void CalculateCoordinates(List<TrackPosition> allTracks, Func<TrackPosition, float[]>? project = null)
     {
         if (allTracks.Count == 0)
             return;
@@ -243,17 +263,27 @@ public class Clasterizer
         // PCA with 2 outputs needs at least 3 samples (rank of centered data is n-1).
         if (allTracks.Count < 3)
         {
+            if (allTracks.Count == 2 && project is not null &&
+                ReferenceEquals(project(allTracks[0]), project(allTracks[1])))
+            {
+                foreach (var track in allTracks)
+                    (track.X, track.Y) = (0.0, 0.0);
+                return;
+            }
             PlaceOnCircle(allTracks);
             return;
         }
 
         try
         {
-            double[][] matrix = [.. allTracks.Select(t => t.Vector32!.Select(v => (double)v).ToArray())];
+            double[][] matrix = [.. allTracks.Select(t => (project?.Invoke(t) ?? t.Vector32)
+                .Select(v => (double)v).ToArray())];
 
             var pca = new PrincipalComponentAnalysis()
             {
-                Method = PrincipalComponentMethod.Standardize,
+                Method = ContrastiveEncoder.Available || project is not null
+                    ? PrincipalComponentMethod.Center
+                    : PrincipalComponentMethod.Standardize,
                 NumberOfOutputs = 2
             };
 
@@ -270,6 +300,13 @@ public class Clasterizer
         {
             Debug.WriteLine($"PCA failed ({allTracks.Count} tracks): {ex.Message}");
             PlaceOnCircle(allTracks);
+            if (project is not null)
+                foreach (var group in allTracks.GroupBy(project, ReferenceEqualityComparer.Instance))
+                {
+                    var first = group.First();
+                    foreach (var track in group.Skip(1))
+                        (track.X, track.Y) = (first.X, first.Y);
+                }
         }
     }
 

@@ -24,14 +24,24 @@ public sealed class TrackCache
 
     private TrackCache()
     {
-        string dir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "VaDa");
-        if (!Directory.Exists(dir))
-            Directory.CreateDirectory(dir);
-
-        _path = Path.Combine(dir, "TracksGlobalCache.json");
+        _path = Path.Combine(AppStorage.Root, ContrastiveEncoder.CacheFileName);
         Load();
+    }
+
+    public void Clear()
+    {
+        lock (_lock)
+            _items.Clear();
+
+        try
+        {
+            if (File.Exists(_path))
+                File.Delete(_path);
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Failed to delete track cache: {ex.Message}");
+        }
     }
 
     public bool TryGet(string fileName, out CachedTrack cached)
@@ -51,7 +61,7 @@ public sealed class TrackCache
 
     public void Upsert(TrackPosition track)
     {
-        string key = Clasterizer.GetTrackNameKey(track);
+        string key = track.Path is { } path ? Clasterizer.GetEmbeddingCacheKey(path) : Clasterizer.GetTrackNameKey(track);
         if (key.Length == 0 || track.Vector32 is not { Length: > 0 })
             return;
 
@@ -59,7 +69,7 @@ public sealed class TrackCache
         {
             _items[key] = new CachedTrack
             {
-                FileName = key,
+                FileName = Clasterizer.GetTrackNameKey(track),
                 DisplayName = track.Name,
                 Vector32 = track.Vector32,
                 X = track.X,
@@ -72,6 +82,15 @@ public sealed class TrackCache
     {
         foreach (var track in tracks)
             Upsert(track);
+    }
+
+    internal void RenameTrack(string oldPath, TrackPosition track)
+    {
+        lock (_lock)
+        {
+            _items.Remove(Clasterizer.GetEmbeddingCacheKey(oldPath));
+            Upsert(track);
+        }
     }
 
     public void Save()
@@ -113,7 +132,7 @@ public sealed class TrackCache
                         continue;
                     string name = string.IsNullOrWhiteSpace(value.FileName) ? key : value.FileName;
                     value.FileName = name;
-                    _items[name] = value;
+                    _items[key] = value;
                 }
             }
         }

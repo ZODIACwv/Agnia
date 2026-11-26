@@ -10,12 +10,13 @@ public sealed class CanvasSettings
     public double PointSize { get; set; } = 12;
     public bool ShowNameOnHover { get; set; } = true;
     public double PlaylistWidth { get; set; } = 200;
+    public double PlaylistPaneWidth { get; set; } = 240;
+    public bool ShowPlaylist { get; set; } = true;
     public float Volume { get; set; } = 1f;
+    public bool LearnFromManualSwitches { get; set; }
+    public bool AskForSimilarity { get; set; } = true;
 
-    public static string FilePath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "VaDa",
-        "CanvasSettings.json");
+    public static string FilePath => Path.Combine(AppStorage.Root, "CanvasSettings.json");
 
     public static CanvasSettings Load()
     {
@@ -28,6 +29,7 @@ public sealed class CanvasSettings
                 return new CanvasSettings();
             loaded.PointSize = Math.Clamp(loaded.PointSize, 4, 24);
             loaded.PlaylistWidth = Math.Clamp(loaded.PlaylistWidth, 200, 2000);
+            loaded.PlaylistPaneWidth = Math.Clamp(loaded.PlaylistPaneWidth, 200, 2000);
             loaded.Volume = Math.Clamp(loaded.Volume, 0f, 1f);
             return loaded;
         }

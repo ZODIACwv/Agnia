@@ -4,4 +4,7 @@
              xmlns:local="clr-namespace:Agnia"
              StartupUri="MainWindow.xaml"
              Startup="Application_Startup">
+    <Application.Resources>
+        <ResourceDictionary Source="UI/PlayerControls.xaml"/>
+    </Application.Resources>
 </Application>

@@ -1,10 +1,13 @@
 ﻿using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using Newtonsoft.Json;
 
 namespace Agnia.Entities;
 
-public record TrackPosition(float[] Vector32) : INotifyPropertyChanged
+public class TrackPosition(float[] vector32) : INotifyPropertyChanged, ITrackListRow
 {
+    public float[] Vector32 { get; init; } = vector32;
+
     public string? Name
     {
         get => _name;
@@ -35,7 +38,13 @@ public record TrackPosition(float[] Vector32) : INotifyPropertyChanged
     public string? Path
     {
         get => _path;
-        set => _path = value;
+        set
+        {
+            if (_path == value)
+                return;
+            _path = value;
+            OnPropertyChanged();
+        }
     }
 
     public bool IsPlaying
@@ -60,20 +69,67 @@ public record TrackPosition(float[] Vector32) : INotifyPropertyChanged
         }
     }
 
-    public int Number
+    [JsonIgnore]
+    public TrackPosition Track => this;
+
+    [JsonIgnore]
+    public string SelectionKey => Path ?? string.Empty;
+
+    [JsonIgnore]
+    public string ListNumber
     {
-        get => _number;
-        set
+        get => _listNumber;
+        internal set
         {
-            if (_number == value)
+            if (_listNumber == value)
                 return;
-            _number = value;
+            _listNumber = value;
             OnPropertyChanged();
-            OnPropertyChanged(nameof(NumberLabel));
         }
     }
 
-    public string NumberLabel => _number > 0 ? $"{_number}. " : string.Empty;
+    internal static string FormatListNumber(int index) => index < 0 ? string.Empty : $"{index + 1}. ";
+
+    [JsonIgnore]
+    public bool IsPinnedBoundary
+    {
+        get => _isPinnedBoundary;
+        internal set
+        {
+            if (_isPinnedBoundary == value)
+                return;
+            _isPinnedBoundary = value;
+            OnPropertyChanged();
+        }
+    }
+
+    [JsonIgnore]
+    public bool IsPinned
+    {
+        get => _isPinned;
+        internal set
+        {
+            if (_isPinned == value)
+                return;
+            _isPinned = value;
+            OnPropertyChanged();
+        }
+    }
+
+    internal int LibraryOrder { get; set; }
+
+    [JsonIgnore]
+    public bool IsLinked
+    {
+        get => _isLinked;
+        internal set
+        {
+            if (_isLinked == value)
+                return;
+            _isLinked = value;
+            OnPropertyChanged();
+        }
+    }
 
     public double? X { get; set; }
     public double? Y { get; set; }
@@ -84,7 +140,10 @@ public record TrackPosition(float[] Vector32) : INotifyPropertyChanged
     private string? _path;
     private bool _isPlaying = false;
     private bool _isFilteredOut;
-    private int _number;
+    private bool _isPinned;
+    private bool _isLinked;
+    private bool _isPinnedBoundary;
+    private string _listNumber = string.Empty;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 

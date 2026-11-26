@@ -15,6 +15,7 @@ public class TracksMap : UserControl
     private const double VirtualWidth  = 1000;
     private const double VirtualHeight = 1000;
     private const double DragThreshold = 4;
+    private const double MinimumPointHitRadius = 4;
     private const double FilteredOpacity = 0.12;
 
     private readonly Canvas _innerCanvas = new() { Width = VirtualWidth, Height = VirtualHeight };
@@ -35,6 +36,7 @@ public class TracksMap : UserControl
 
     public event Action<TrackPosition>? TrackClicked;
     public event Action<TrackPosition?>? TrackHovered;
+    internal TrackPosition? HoveredTrack => _hoveredTrack;
 
     private TrackPosition[] _tracks = [];
     private readonly List<(TrackPosition Track, PropertyChangedEventHandler Handler)> _playSubscriptions = [];
@@ -75,21 +77,32 @@ public class TracksMap : UserControl
         Loaded       += (_, _) => { RecalculateFitScale(); UpdateEllipseSizes(); };
         IsVisibleChanged += (_, _) =>
         {
-            if (!IsVisible) return;
+            if (!IsVisible)
+            {
+                SetHovered(null);
+                return;
+            }
             RecalculateFitScale();
             UpdateEllipseSizes();
             Dispatcher.BeginInvoke(() =>
             {
                 RecalculateFitScale();
                 UpdateEllipseSizes();
+                RefreshHover();
             }, DispatcherPriority.Loaded);
         };
 
         _rootCanvas.MouseWheel += OnMouseWheel;
         _rootCanvas.MouseDown  += OnMouseDown;
-        _rootCanvas.MouseMove  += OnMouseMove;
+        _rootCanvas.AddHandler(Mouse.MouseMoveEvent, new MouseEventHandler(OnMouseMove), handledEventsToo: true);
+        _rootCanvas.MouseEnter += (_, _) => RefreshHover();
         _rootCanvas.MouseUp    += OnMouseUp;
         _rootCanvas.MouseLeave += (_, _) => SetHovered(null);
+        _rootCanvas.LostMouseCapture += (_, _) =>
+        {
+            ResetPointerDrag();
+            RefreshHover();
+        };
     }
 
     public void UpdateMap(List<TrackPosition> tracks)
@@ -102,6 +115,7 @@ public class TracksMap : UserControl
         {
             RecalculateFitScale();
             UpdateEllipseSizes();
+            RefreshHover();
         }, DispatcherPriority.Loaded);
     }
 
@@ -172,8 +186,17 @@ public class TracksMap : UserControl
         _playSubscriptions.Clear();
     }
 
-    private static Brush PlayingBrush(bool isPlaying) =>
-        isPlaying ? Brushes.LimeGreen : new SolidColorBrush(Color.FromRgb(0, 200, 220));
+    private static readonly Brush TrackPoint = MakePointBrush("#00C8DC");
+    private static readonly Brush PlayingPoint = MakePointBrush("#1DB954");
+
+    private static Brush PlayingBrush(bool isPlaying) => isPlaying ? PlayingPoint : TrackPoint;
+
+    private static Brush MakePointBrush(string color)
+    {
+        var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(color));
+        brush.Freeze();
+        return brush;
+    }
 
     private void RecalculateFitScale()
     {
@@ -216,6 +239,7 @@ public class TracksMap : UserControl
         Point localOnRoot = _innerCanvas.TranslatePoint(local, _rootCanvas);
         _userPan.X += mouseOnRoot.X - localOnRoot.X;
         _userPan.Y += mouseOnRoot.Y - localOnRoot.Y;
+        RefreshHover();
 
         e.Handled = true;
     }
@@ -249,8 +273,9 @@ public class TracksMap : UserControl
         _isPointerDown = true;
         _didPan = false;
         _panOrigin = e.GetPosition(_rootCanvas);
-        _pressedTrack = TrackFromSource(e.OriginalSource);
-        _rootCanvas.CaptureMouse();
+        _pressedTrack = TrackAt(_panOrigin);
+        if (!_rootCanvas.CaptureMouse())
+            ResetPointerDrag();
         e.Handled = true;
     }
 
@@ -258,11 +283,17 @@ public class TracksMap : UserControl
     {
         if (!_isPointerDown)
         {
-            SetHovered(TrackFromSource(e.OriginalSource));
+            SetHovered(TrackAt(e.GetPosition(_rootCanvas)));
             return;
         }
 
-        if (e.LeftButton != MouseButtonState.Pressed) return;
+        if (e.LeftButton != MouseButtonState.Pressed)
+        {
+            ResetPointerDrag();
+            _rootCanvas.ReleaseMouseCapture();
+            RefreshHover();
+            return;
+        }
 
         Point current = e.GetPosition(_rootCanvas);
         if (!_didPan)
@@ -285,24 +316,57 @@ public class TracksMap : UserControl
 
     private void OnMouseUp(object sender, MouseButtonEventArgs e)
     {
-        if (!_isPointerDown) return;
+        if (!_isPointerDown || e.ChangedButton != MouseButton.Left) return;
 
         bool playPressed = !_didPan && _pressedTrack is not null;
         TrackPosition? track = _pressedTrack;
 
-        _isPointerDown = false;
-        _didPan = false;
-        _pressedTrack = null;
+        ResetPointerDrag();
         _rootCanvas.ReleaseMouseCapture();
-        _rootCanvas.Cursor = Cursors.Arrow;
+        RefreshHover();
         e.Handled = true;
 
         if (playPressed && track is not null)
             TrackClicked?.Invoke(track);
     }
 
-    private static TrackPosition? TrackFromSource(object source) =>
-        source is Ellipse ellipse && ellipse.Tag is TrackPosition track ? track : null;
+    private void ResetPointerDrag()
+    {
+        _isPointerDown = _didPan = false;
+        _pressedTrack = null;
+        _rootCanvas.Cursor = null;
+    }
+
+    private void RefreshHover()
+    {
+        if (!_isPointerDown)
+            SetHovered(_rootCanvas.IsMouseOver ? TrackAt(Mouse.GetPosition(_rootCanvas)) : null);
+    }
+
+    private TrackPosition? TrackAt(Point pointer)
+    {
+        if (!new Rect(_rootCanvas.RenderSize).Contains(pointer))
+            return null;
+        if (_rootCanvas.InputHitTest(pointer) is Ellipse { Tag: TrackPosition hit })
+            return hit;
+
+        Point local = _rootCanvas.TranslatePoint(pointer, _innerCanvas);
+        double scale = Math.Max(0.001, _fitScale.ScaleX * _userScale.ScaleX);
+        double threshold = MinimumPointHitRadius / scale;
+        double closest = threshold * threshold;
+        TrackPosition? nearby = null;
+        foreach (var child in _innerCanvas.Children)
+        {
+            if (child is not Ellipse { Visibility: Visibility.Visible, Tag: TrackPosition { X: { } x, Y: { } y } track })
+                continue;
+            double dx = local.X - x * VirtualWidth;
+            double dy = local.Y - y * VirtualHeight;
+            double distance = dx * dx + dy * dy;
+            if (distance < closest)
+                (nearby, closest) = (track, distance);
+        }
+        return nearby;
+    }
 
     private void SetHovered(TrackPosition? track)
     {

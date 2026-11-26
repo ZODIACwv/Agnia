@@ -361,3 +361,10 @@ MigrationBackup/
 
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
+
+# Contrastive encoder training
+__pycache__/
+/training/.venv/
+/training/cache/
+/training/runs/
+/contrastive.onnx

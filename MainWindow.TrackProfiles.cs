@@ -1,0 +1,343 @@
+using Agnia.Core;
+using Agnia.Entities;
+using Microsoft.Win32;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Windows;
+using System.Windows.Controls;
+
+namespace Agnia;
+
+public partial class MainWindow
+{
+    private sealed class ProfileSlider(string name, int value, bool hasPreset, bool overridden) : INotifyPropertyChanged
+    {
+        public string Name { get; } = name;
+        public int Value { get; set; } = value;
+        public bool HasPreset { get; } = hasPreset;
+        public bool IsOverride { get; private set; } = overridden;
+        public event PropertyChangedEventHandler? PropertyChanged;
+
+        public void SetOverride(bool enabled)
+        {
+            IsOverride = enabled;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsOverride)));
+        }
+    }
+
+    private sealed record PresetChoice(string Name, string? Key);
+    private sealed record GenreFilterChoice(string Name, string? Genre);
+
+    private readonly record struct TrackSearch(string Text, string? GenreTerm, bool GenreOnly, bool ExactGenre)
+    {
+        internal static TrackSearch Parse(string query)
+        {
+            string text = query.Trim();
+            bool genreOnly = text.StartsWith("genre:", StringComparison.OrdinalIgnoreCase) ||
+                text.StartsWith("жанр:", StringComparison.OrdinalIgnoreCase);
+            if (genreOnly)
+                text = text[(text.IndexOf(':') + 1)..].Trim();
+            bool exact = genreOnly && text.Length >= 2 && text[0] == '"' && text[^1] == '"';
+            if (exact)
+                text = text[1..^1];
+            return new TrackSearch(text, SimilarityFeedback.NormalizeName(text), genreOnly, exact);
+        }
+    }
+
+    private TrackPosition? _profileTrack;
+    private ProfileSlider[] _profileSliders = [];
+    private string? _draftPreset;
+    private Dictionary<string, int> _genreOverrides = new(TrackPaths);
+    private int? _tempoOverride;
+    private bool _updatingPresets;
+    private bool _updatingProfileRows;
+
+    private void TrackProfile_Click(object sender, RoutedEventArgs e)
+    {
+        if (TrackProfilePopup.IsOpen)
+        {
+            CloseTrackProfile();
+            return;
+        }
+        if (_currentTrack is not { Path: { } path } track)
+            return;
+        _profileTrack = track;
+        ProfileGenreInput.Clear();
+        ProfileStatus.Text = string.Empty;
+        var assignment = _similarity.AssignmentFor(path);
+        _draftPreset = assignment is not null && _similarity.FindPreset(assignment.Key) is not null ? assignment.Key : null;
+        _genreOverrides = assignment?.GenreOverrides ?? new Dictionary<string, int>(TrackPaths);
+        _tempoOverride = assignment?.TempoOverride;
+        LoadProfileDraft(_similarity.ProfileFor(path));
+        RefreshPresetChoices();
+        TrackProfileTitle.Text = Clasterizer.FormatTrackName(path, false);
+        TrackProfilePopup.IsOpen = true;
+    }
+
+    private void LoadProfileDraft(TrackProfile profile)
+    {
+        bool assigned = _draftPreset is not null;
+        _profileSliders = [new ProfileSlider("Tempo", profile.Tempo, assigned, assigned && _tempoOverride.HasValue),
+            .. _similarity.GenreNames().Concat(profile.Genres.Keys).Distinct(TrackPaths)
+                .Select(genre => new ProfileSlider(genre, profile.Genres.GetValueOrDefault(genre), assigned, assigned && _genreOverrides.ContainsKey(genre)))];
+        FilterProfileSliders();
+    }
+
+    private TrackProfile ProfileDraft() => new(
+        _profileSliders.Skip(1).ToDictionary(slider => slider.Name, slider => slider.Value, TrackPaths), _profileSliders[0].Value);
+
+    private void FilterProfileSliders()
+    {
+        if (ProfileSliders is null || _profileSliders.Length == 0)
+            return;
+        string? query = SimilarityFeedback.NormalizeName(ProfileGenreInput.Text);
+        _updatingProfileRows = true;
+        try
+        {
+            ProfileSliders.ItemsSource = query is null ? _profileSliders :
+                _profileSliders.Where((slider, index) => index == 0 || slider.Name.Contains(query, StringComparison.OrdinalIgnoreCase)).ToArray();
+        }
+        finally
+        {
+            _updatingProfileRows = false;
+        }
+    }
+
+    private void ProfileGenreInput_Changed(object sender, TextChangedEventArgs e) => FilterProfileSliders();
+
+    private void RefreshPresetChoices()
+    {
+        var choices = new List<PresetChoice> { new("No preset", null) };
+        choices.AddRange(_similarity.Presets(includeGenreDefaults: true).Select(preset => new PresetChoice(preset.Name, preset.Key)));
+        _updatingPresets = true;
+        try
+        {
+            ProfilePresetPicker.ItemsSource = choices;
+            ProfilePresetPicker.SelectedItem = choices.FirstOrDefault(choice => choice.Key == _draftPreset) ?? choices[0];
+        }
+        finally
+        {
+            _updatingPresets = false;
+        }
+    }
+
+    private void ProfilePreset_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_updatingPresets || _profileTrack is null || ProfilePresetPicker?.SelectedItem is not PresetChoice choice ||
+            choice.Key == _draftPreset)
+            return;
+        var current = ProfileDraft();
+        if (choice.Key is not { } key || _similarity.FindPreset(key) is not { } preset)
+        {
+            _draftPreset = null;
+            _genreOverrides.Clear();
+            _tempoOverride = null;
+            LoadProfileDraft(current);
+        }
+        else
+        {
+            if (_draftPreset is null)
+            {
+                _genreOverrides.Clear();
+                _tempoOverride = preset.IsGenre && current.Tempo > 0 ? current.Tempo : null;
+            }
+            _draftPreset = key;
+            LoadPresetDraft(preset);
+        }
+        ProfileStatus.Text = string.Empty;
+    }
+
+    private void LoadPresetDraft(GenrePreset preset)
+    {
+        var values = new Dictionary<string, int>(preset.Profile.Genres, TrackPaths);
+        foreach (var (genre, value) in _genreOverrides)
+            values[genre] = value;
+        LoadProfileDraft(new TrackProfile(values, _tempoOverride ?? preset.Profile.Tempo));
+    }
+
+    private void ProfileGrade_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_updatingProfileRows || sender is not Slider { DataContext: ProfileSlider row } ||
+            !_profileSliders.Contains(row) || row.Value == (int)e.NewValue)
+            return;
+        row.Value = (int)e.NewValue;
+        ProfileStatus.Text = string.Empty;
+        if (_draftPreset is null)
+            return;
+        if (ReferenceEquals(row, _profileSliders[0]))
+            _tempoOverride = row.Value;
+        else
+            _genreOverrides[row.Name] = row.Value;
+        row.SetOverride(true);
+    }
+
+    private void ResetProfileGrade_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: ProfileSlider row } || _draftPreset is not { } key ||
+            _similarity.FindPreset(key) is not { } preset)
+            return;
+        if (ReferenceEquals(row, _profileSliders[0]))
+            _tempoOverride = null;
+        else
+            _genreOverrides.Remove(row.Name);
+        LoadPresetDraft(preset);
+        ProfileStatus.Text = string.Empty;
+    }
+
+    private void TrackProfileSave_Click(object sender, RoutedEventArgs e)
+    {
+        if (_profileTrack?.Path is not { } path || _profileSliders.Length == 0)
+            return;
+        if (!_libraryByPath.ContainsKey(path))
+        {
+            ProfileStatus.Text = "This track is no longer in the library.";
+            return;
+        }
+        try
+        {
+            bool changed = _draftPreset is { } key
+                ? _similarity.SaveAssignment(path, new PresetAssignment(key, _genreOverrides, _tempoOverride))
+                : _similarity.SaveProfile(path, ProfileDraft());
+            if (changed)
+            {
+                RefreshTracklistQuery();
+                RefreshPersonalizedMap();
+            }
+            CloseTrackProfile();
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine(ex);
+            ProfileStatus.Text = ex.Message;
+        }
+    }
+
+    private void CloseTrackProfile_Click(object sender, RoutedEventArgs e) => CloseTrackProfile();
+
+    private void CloseTrackProfile()
+    {
+        TrackProfilePopup.IsOpen = false;
+        _profileTrack = null;
+        TrackProfileButton.IsEnabled = _currentTrack is not null;
+    }
+
+    private void ManageGenres_Click(object sender, RoutedEventArgs e)
+    {
+        bool reopen = TrackProfilePopup.IsOpen && _profileTrack is not null;
+        var draft = reopen ? ProfileDraft() : null;
+        TrackProfilePopup.IsOpen = false;
+        var dialog = new GenreCatalogWindow(_similarity, reopen ? _draftPreset : null) { Owner = this };
+        dialog.ShowDialog();
+        if (dialog.Changed)
+        {
+            RefreshTracklistQuery();
+            RefreshPersonalizedMap();
+            if (GenreSearchPopup.IsOpen)
+                RefreshGenreSearchChoices();
+        }
+        if (reopen)
+        {
+            _genreOverrides = _similarity.CanonicalProfile(new TrackProfile(_genreOverrides, 0), preserveZero: true).Genres;
+            if (_draftPreset is { } key && _similarity.FindPreset(key) is { } preset)
+                LoadPresetDraft(preset);
+            else
+            {
+                _draftPreset = null;
+                LoadProfileDraft(_similarity.CanonicalProfile(draft!));
+            }
+            RefreshPresetChoices();
+            TrackProfilePopup.IsOpen = true;
+        }
+    }
+
+    private void GenreSearch_Click(object sender, RoutedEventArgs e)
+    {
+        if (GenreSearchPopup.IsOpen)
+        {
+            GenreSearchPopup.IsOpen = false;
+            return;
+        }
+        RefreshGenreSearchChoices();
+        GenreSearchPopup.IsOpen = true;
+        GenreSearchList.Focus();
+    }
+
+    private void RefreshGenreSearchChoices() =>
+        GenreSearchList.ItemsSource = new[] { new GenreFilterChoice("All genres", null) }
+            .Concat(_similarity.GenreNames().Select(genre => new GenreFilterChoice(genre, genre))).ToArray();
+
+    private void GenreSearch_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (GenreSearchList.SelectedItem is not GenreFilterChoice choice)
+            return;
+        SearchQuery = choice.Genre is { } genre ? $"genre:\"{genre}\"" : string.Empty;
+    }
+
+    private void CloseGenreSearch_Click(object sender, RoutedEventArgs e) => GenreSearchPopup.IsOpen = false;
+
+    private void ShareExport_Click(object sender, RoutedEventArgs e)
+    {
+        bool genres = sender is Button { Tag: "Genres" };
+        var dialog = new SaveFileDialog
+        {
+            Title = genres ? "Export track genres" : "Export similarity model",
+            FileName = genres ? "Agnia genres" : "Agnia model",
+            DefaultExt = genres ? ".agnia-genres.json" : ".agnia-model.json",
+            Filter = ShareFilter(genres),
+            AddExtension = true,
+            OverwritePrompt = true
+        };
+        if (dialog.ShowDialog(this) != true)
+            return;
+
+        try
+        {
+            _similarity.Export(dialog.FileName, genres);
+        }
+        catch (Exception ex)
+        {
+            ShowShareError("Could not export data.", ex);
+        }
+    }
+
+    private void ShareImport_Click(object sender, RoutedEventArgs e)
+    {
+        bool genres = sender is Button { Tag: "Genres" };
+        var dialog = new OpenFileDialog
+        {
+            Title = genres ? "Merge track genres" : "Merge similarity models",
+            Filter = ShareFilter(genres),
+            Multiselect = true
+        };
+        if (dialog.ShowDialog(this) != true)
+            return;
+
+        try
+        {
+            bool changed = _similarity.Import(dialog.FileNames, genres);
+            if (changed)
+            {
+                RefreshTracklistQuery();
+                RefreshPersonalizedMap();
+                if (GenreSearchPopup.IsOpen)
+                    RefreshGenreSearchChoices();
+            }
+            MessageBox.Show(this, changed ? "Tester data merged." : "These files contain no new tester data.",
+                "Agnia", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        catch (Exception ex)
+        {
+            ShowShareError("Could not import data.", ex);
+        }
+    }
+
+    private static string ShareFilter(bool genres) =>
+        genres ? "Agnia genres (*.agnia-genres.json)|*.agnia-genres.json|JSON (*.json)|*.json" :
+            "Agnia models (*.agnia-model.json)|*.agnia-model.json|JSON (*.json)|*.json";
+
+    private void ShowShareError(string message, Exception ex)
+    {
+        Debug.WriteLine(ex);
+        MessageBox.Show(this, $"{message}\n{ex.Message}", "Agnia", MessageBoxButton.OK, MessageBoxImage.Warning);
+    }
+}
