@@ -8,9 +8,11 @@ namespace Agnia;
 public partial class GenreCatalogWindow : Window
 {
     private sealed record Entry(string Key, string Label);
-    private sealed class Grade(string label, int value)
+    private sealed class Grade(string label, int value, bool isGenre = false, bool isTempo = false)
     {
         public string Label { get; } = label;
+        public int Minimum => isGenre ? -TrackProfile.MaxGenreGrade : 0;
+        public int Maximum => isTempo ? TrackProfile.MaxTempo : TrackProfile.MaxGenreGrade;
         public int Value { get; set; } = value;
     }
 
@@ -80,8 +82,8 @@ public partial class GenreCatalogWindow : Window
         {
             var preset = _key is { } key ? _similarity.FindPreset(key) : null;
             CatalogName.Text = preset?.Name ?? string.Empty;
-            _grades = [new Grade("Tempo", preset?.Profile.Tempo ?? 0),
-                .. _similarity.GenreNames().Select(genre => new Grade(genre, preset?.Profile.Genres.GetValueOrDefault(genre) ?? 0))];
+            _grades = [new Grade("Tempo", preset?.Profile.Tempo ?? 0, isTempo: true),
+                .. _similarity.GenreNames().Select(genre => new Grade(genre, preset?.Profile.Genres.GetValueOrDefault(genre) ?? 0, isGenre: true))];
         }
         else
         {

@@ -6,6 +6,18 @@ namespace Agnia.Core;
 
 internal sealed record TrackProfile(Dictionary<string, int> Genres, int Tempo)
 {
+    internal const int MaxGenreGrade = 5;
+    internal const int MaxTempo = 10;
+    internal bool HasPositiveGenre => Genres.Values.Any(grade => grade > 0);
+    public int TempoScale => MaxTempo;
+
+    [JsonConstructor]
+    private TrackProfile(Dictionary<string, int> genres, int tempo, int? tempoScale)
+        : this(genres, ReadTempo(tempo, tempoScale)) { }
+
+    internal static int ReadTempo(int value, int? scale) =>
+        scale is null or 5 ? Math.Clamp(value, 0, 5) * 2 : Math.Clamp(value, 0, MaxTempo);
+
     internal static IReadOnlyList<string> DefaultGenres { get; } =
         ["Electronic", "Rock", "Pop", "Hip-hop", "Metal", "Jazz", "Classical", "Folk", "Ambient",
          "Blues", "Country", "Drum & bass", "Funk", "House", "Indie", "Punk", "R&B", "Reggae",
@@ -31,7 +43,9 @@ internal sealed partial class SimilarityFeedback
         PortableWeights? Weights = null, DateTimeOffset? CatalogUpdated = null,
         List<string>? CustomGenres = null, List<GenrePreset>? Presets = null,
         Dictionary<string, string>? RenamedTracks = null, List<GenreDefinition>? Genres = null,
-        List<string>? DeletedPresets = null, Dictionary<string, PresetAssignment>? Assignments = null);
+        List<string>? DeletedPresets = null, Dictionary<string, PresetAssignment>? Assignments = null,
+        TrainingState? RankingTraining = null, GenreTrainingState? GenreTraining = null, TempoTrainingState? TempoTraining = null,
+        Dictionary<string, string>? GenreLessons = null);
 
     internal bool MatchesGenre(string path, string query, bool exact)
     {
@@ -43,8 +57,8 @@ internal sealed partial class SimilarityFeedback
                 return false;
             query = definition.Name;
         }
-        return exact ? profile.Genres.ContainsKey(query) :
-            profile.Genres.Keys.Any(genre => genre.Contains(query, StringComparison.OrdinalIgnoreCase));
+        return exact ? profile.Genres.GetValueOrDefault(query) > 0 :
+            profile.Genres.Any(genre => genre.Value > 0 && genre.Key.Contains(query, StringComparison.OrdinalIgnoreCase));
     }
 
     internal TrackProfile ProfileFor(string path)
@@ -78,7 +92,13 @@ internal sealed partial class SimilarityFeedback
     {
         if (Paths.Equals(Path.GetFullPath(path), Path.GetFullPath(_path)))
             throw new IOException("Choose a different file name for the export.");
+        // Persist the author identifier even when exporting older feedback for the first time.
+        PersistFeedbackSnapshot();
+        WriteJson(path, CreateShare(genresOnly));
+    }
 
+    private ShareFile CreateShare(bool genresOnly)
+    {
         var testers = new Dictionary<Guid, TesterData>(_data.Shared!)
         {
             [_data.Author] = new TesterData(_data.SimilarityUpdated, _data.Ratings, _data.Groups, _data.ProfilesUpdated, _data.Profiles,
@@ -91,10 +111,8 @@ internal sealed partial class SimilarityFeedback
                 item.Value with { SimilarityUpdated = null, Ratings = null, Groups = null });
         }
 
-        // Persist the author identifier even when exporting older feedback for the first time.
-        WriteJson(_path, _data);
         var weights = !genresOnly && _model.Transform is { } learned ? new PortableWeights(ContrastiveEncoder.CacheFileName, learned) : null;
-        WriteJson(path, new ShareFile(ShareVersion, genresOnly ? "genres" : "model", testers, weights));
+        return new ShareFile(ShareVersion, genresOnly ? "genres" : "model", testers, weights);
     }
 
     internal bool Import(IEnumerable<string> paths, bool genresOnly)
@@ -108,6 +126,11 @@ internal sealed partial class SimilarityFeedback
             return file;
         }).ToArray();
 
+        return Import(files, genresOnly);
+    }
+
+    private bool Import(IReadOnlyList<ShareFile> files, bool genresOnly)
+    {
         var shared = new Dictionary<Guid, TesterData>(_data.Shared!);
         bool updated = false;
         foreach (var (author, received) in files.SelectMany(file => file.Testers))
@@ -184,13 +207,34 @@ internal sealed partial class SimilarityFeedback
 
     private void Commit(SavedFeedback data)
     {
-        var model = Prepare(data, _vectors, UseTransitions);
-        WriteJson(_path, data);
-        _data = data;
-        _model = model;
+        lock (_feedbackGate)
+        {
+            var deleted = data.Genres!.Where(genre => genre.Deleted).Select(genre => genre.Key).ToHashSet(StringComparer.Ordinal);
+            data = data with
+            {
+                GenreLessons = _data.GenreLessons!.Where(item => !deleted.Contains(item.Value)).ToDictionary(item => item.Key, item => item.Value, Paths),
+                GenreTraining = _data.GenreTraining
+            };
+            var model = Prepare(data, _vectors, UseTransitions);
+            WriteJson(_path, data);
+            _data = data;
+            _model = model;
+        }
+    }
+
+    private void PersistFeedbackSnapshot()
+    {
+        lock (_feedbackGate)
+            WriteJson(_path, _data);
     }
 
     internal void RenameTrack(string source, string destination)
+    {
+        lock (_feedbackGate)
+            RenameTrackLocked(source, destination);
+    }
+
+    private void RenameTrackLocked(string source, string destination)
     {
         string Rename(string path) => Paths.Equals(path, source) ? destination : path;
 
@@ -211,6 +255,9 @@ internal sealed partial class SimilarityFeedback
         if (!Paths.Equals(source, destination))
             aliases[source] = destination;
         aliases.Remove(destination);
+        var lessons = new Dictionary<string, string>(_data.GenreLessons!, Paths);
+        if (lessons.Remove(source, out string? learnedGenre))
+            lessons[destination] = learnedGenre;
 
         var updated = _data with
         {
@@ -219,6 +266,7 @@ internal sealed partial class SimilarityFeedback
             Profiles = profiles,
             Assignments = assignments,
             RenamedTracks = aliases,
+            GenreLessons = lessons,
             SimilarityUpdated = ratings.SequenceEqual(_data.Ratings) && !_data.Groups.Any(group => group.Contains(source, Paths))
                 ? _data.SimilarityUpdated : NextStamp(_data.SimilarityUpdated),
             ProfilesUpdated = profileChanged ? NextStamp(_data.ProfilesUpdated) : _data.ProfilesUpdated
@@ -285,7 +333,10 @@ internal sealed partial class SimilarityFeedback
             (saved.RenamedTracks ?? []).Where(item => !string.IsNullOrWhiteSpace(item.Key) &&
                 !string.IsNullOrWhiteSpace(item.Value)).GroupBy(item => item.Key, Paths)
                 .ToDictionary(group => group.Key, group => group.Last().Value, Paths),
-            NormalizeGenreDefinitions(saved.Genres), NormalizePresetKeys(saved.DeletedPresets), NormalizeAssignments(saved.Assignments));
+            NormalizeGenreDefinitions(saved.Genres), NormalizePresetKeys(saved.DeletedPresets), NormalizeAssignments(saved.Assignments),
+            saved.RankingTraining, saved.GenreTraining, saved.TempoTraining,
+            (saved.GenreLessons ?? []).Where(item => !string.IsNullOrWhiteSpace(item.Key) && IsCatalogKey(item.Value))
+                .GroupBy(item => item.Key, Paths).ToDictionary(group => group.Key, group => group.Last().Value, Paths));
     }
 
     private static float[]? CompatibleWeights(PortableWeights? weights) =>
@@ -295,7 +346,8 @@ internal sealed partial class SimilarityFeedback
     private static List<Rating> NormalizeRatings(IEnumerable<Rating>? values) =>
         (values ?? []).Where(rating => rating is not null && rating.TempoGap == 0 &&
             !string.IsNullOrWhiteSpace(rating.First) && !string.IsNullOrWhiteSpace(rating.Second) &&
-            !Paths.Equals(rating.First, rating.Second)).ToList();
+            !Paths.Equals(rating.First, rating.Second)).Select(rating => rating.Grade.HasValue && rating.Source == RatingSource.Explicit
+                ? ExplicitRating(rating.First, rating.Second, rating.Grade.Value) : rating with { Grade = null }).ToList();
 
     private static List<string[]> NormalizeGroups(IEnumerable<string[]>? values)
     {
@@ -319,9 +371,13 @@ internal sealed partial class SimilarityFeedback
     {
         var genres = new Dictionary<string, int>(Paths);
         foreach (var (key, value) in profile.Genres ?? [])
-            if (value > 0 && NormalizeCatalogName(key) is { } genre)
-                genres[genre] = Math.Max(genres.GetValueOrDefault(genre), Math.Min(5, value));
-        return new TrackProfile(genres, Math.Clamp(profile.Tempo, 0, 5));
+            if (value != 0 && NormalizeCatalogName(key) is { } genre)
+            {
+                int grade = Math.Clamp(value, -TrackProfile.MaxGenreGrade, TrackProfile.MaxGenreGrade);
+                if (Math.Abs(grade) >= Math.Abs(genres.GetValueOrDefault(genre)))
+                    genres[genre] = grade;
+            }
+        return new TrackProfile(genres, Math.Clamp(profile.Tempo, 0, TrackProfile.MaxTempo));
     }
 
     internal static string? NormalizeName(string? input)
@@ -388,9 +444,21 @@ internal sealed partial class SimilarityFeedback
         var catalog = BuildGenreCatalog(data);
         var profiles = MergeProfiles(new[] { ResolveProfiles(data.Profiles, data.Assignments, catalog) }
             .Concat(contributions.Select(evidence => ResolveProfiles(evidence.Profiles, evidence.Assignments, catalog))), Resolve);
+        var tempo = new TempoPredictor(profiles, vectors);
+        if (tempo.HasExamples && !tempo.Restore(data.TempoTraining))
+            tempo.Train(48);
         ratings.AddRange(ProfileRatings(profiles, vectors, links, ratings));
-        var transform = Fit(ratings, vectors, links, useTransitions) ?? CompatibleWeights(data.Weights);
-        return new PreparedFeedback(ratings, links, profiles, transform, catalog);
+        var genreExamples = GenreExamples(profiles, data.GenreLessons!, catalog, Resolve);
+        var genres = new GenreClassifier(catalog, genreExamples, vectors);
+        if (genres.HasExamples && !genres.Restore(data.GenreTraining))
+            genres.Train(24);
+        var model = new PreparedFeedback(ratings, links, profiles, null, catalog, genres, tempo, genreExamples);
+        var training = data.RankingTraining;
+        var transform = training is { Residual.Length: Dimensions * Dimensions } &&
+            training.Residual.All(value => float.IsFinite(value) && Math.Abs(value) <= 1.5f) &&
+            training.Signature == RankingSignature(model, vectors, useTransitions)
+                ? training.Residual : Fit(ratings, vectors, links, useTransitions) ?? CompatibleWeights(data.Weights);
+        return model with { Transform = transform };
     }
 
     private static (string First, string Second) PairKey(string first, string second) =>
@@ -411,9 +479,8 @@ internal sealed partial class SimilarityFeedback
             var explicitVotes = pair.Where(rating => rating.Source == RatingSource.Explicit).ToArray();
             if (explicitVotes.Length > 0)
             {
-                int balance = explicitVotes.Sum(rating => rating.Close ? 1 : -1);
-                if (balance != 0)
-                    output.Add(explicitVotes[0] with { Close = balance > 0 });
+                var first = explicitVotes[0];
+                output.Add(ExplicitRating(first.First, first.Second, AverageGrade(explicitVotes.Select(rating => rating.Score))));
             }
             else if (pair.FirstOrDefault(rating => rating.Source == RatingSource.Playlist) is { } playlist)
                 output.Add(playlist);
@@ -432,7 +499,8 @@ internal sealed partial class SimilarityFeedback
         foreach (var track in votes.GroupBy(item => item.Path, Paths))
         {
             var genres = track.SelectMany(item => item.Profile.Genres).GroupBy(item => item.Key, Paths)
-                .ToDictionary(group => group.Key, group => AverageGrade(group.Select(item => item.Value)), Paths);
+                .Select(group => (group.Key, Grade: AverageGrade(group.Select(item => item.Value))))
+                .Where(item => item.Grade != 0).ToDictionary(item => item.Key, item => item.Grade, Paths);
             profiles[track.Key] = new TrackProfile(genres, AverageGrade(track.Select(item => item.Profile.Tempo).Where(value => value > 0)));
         }
         return profiles;
@@ -444,7 +512,7 @@ internal sealed partial class SimilarityFeedback
     private static IEnumerable<Rating> ProfileRatings(Dictionary<string, TrackProfile> profiles,
         Dictionary<string, float[]> vectors, Dictionary<string, string[]> links, List<Rating> ratings)
     {
-        var labeled = profiles.Where(item => item.Value.Tempo > 0 && item.Value.Genres.Count > 0 && vectors.ContainsKey(item.Key))
+        var labeled = profiles.Where(item => item.Value.Tempo > 0 && item.Value.HasPositiveGenre && vectors.ContainsKey(item.Key))
             .OrderBy(item => item.Key, Paths).Select(item =>
             {
                 int max = item.Value.Genres.Values.Max();

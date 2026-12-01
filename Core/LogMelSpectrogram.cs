@@ -8,7 +8,7 @@ internal static class LogMelSpectrogram
 {
     internal const int Bins = 64;
     internal const int ClipFrames = 512;
-    private const int SampleRate = 22050;
+    internal const int SampleRate = 22050;
     private const int FftBits = 10;
     private const int FftSize = 1 << FftBits;
     private const int Hop = 512;
@@ -16,6 +16,7 @@ internal static class LogMelSpectrogram
         .Select(i => (float)(0.5 - 0.5 * Math.Cos(2 * Math.PI * i / FftSize))).ToArray();
     private static readonly (int Start, float[] Weights)[] Filters = CreateFilters();
 
+#if !ANDROID
     internal static float[] ReadTrack(string path)
     {
         using var reader = new AudioFileReader(path);
@@ -23,7 +24,12 @@ internal static class LogMelSpectrogram
         {
             ResamplerQuality = 60
         };
-        var source = resampler.ToSampleProvider();
+        return ReadSamples(resampler.ToSampleProvider(), CancellationToken.None);
+    }
+#endif
+
+    internal static float[] ReadSamples(ISampleProvider source, CancellationToken cancellationToken)
+    {
         float[] frame = new float[FftSize];
         Complex[] spectrum = new Complex[FftSize];
         float[] power = new float[FftSize / 2 + 1];
@@ -34,6 +40,7 @@ internal static class LogMelSpectrogram
 
         while (true)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             for (int i = 0; i < FftSize; i++)
                 spectrum[i] = new Complex { X = frame[i] * Window[i] };
             FastFourierTransform.FFT(true, FftBits, spectrum);

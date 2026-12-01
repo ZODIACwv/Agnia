@@ -39,7 +39,8 @@
     <Content Include="stats.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
-    <None Update="contrastive.onnx" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="contrastive.onnx" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
+          Condition="'$(AgniaSkipContrastiveModel)' != 'true'" />
   </ItemGroup>
 
   <ItemGroup>

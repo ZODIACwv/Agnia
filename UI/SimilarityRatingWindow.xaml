@@ -13,6 +13,7 @@
                 <ComboBoxItem Content="All ratings"/>
                 <ComboBoxItem Content="Positive"/>
                 <ComboBoxItem Content="Negative"/>
+                <ComboBoxItem Content="Neutral"/>
             </ComboBox>
             <Grid>
                 <TextBox x:Name="TrackSearch" Style="{StaticResource PlayerTextBox}" TextChanged="TrackSearch_Changed"
@@ -38,18 +39,26 @@
                 <Border.LayoutTransform><ScaleTransform x:Name="PreviewScale" ScaleY="0.001"/></Border.LayoutTransform>
                 <StackPanel>
                     <local:TrackPreview x:Name="Preview"/>
-                    <DockPanel Margin="0,7,0,0" LastChildFill="False">
+                    <DockPanel Margin="0,7,0,0">
                         <Button x:Name="ClearRating" DockPanel.Dock="Right" Content="Clear rating" Click="Mark_Click"
-                                Style="{StaticResource PlayerButton}" Visibility="Collapsed"/>
-                        <Button x:Name="MarkClose" DockPanel.Dock="Left" Content="Positive" Tag="Positive" Click="Mark_Click"
-                                Style="{StaticResource PlayerButton}" Margin="0,0,6,0"/>
-                        <Button x:Name="MarkFar" DockPanel.Dock="Left" Content="Negative" Tag="Negative" Click="Mark_Click"
-                                Style="{StaticResource PlayerButton}"/>
+                                Style="{StaticResource PlayerButton}" Visibility="Collapsed" Margin="6,0,0,0"/>
+                        <Button DockPanel.Dock="Right" Content="Apply score" Click="Mark_Click"
+                                Style="{StaticResource PlayerButton}" Margin="6,0,0,0"/>
+                        <TextBlock DockPanel.Dock="Right" Width="24" TextAlignment="Right" VerticalAlignment="Center"
+                                   Text="{Binding Value, ElementName=PairScore, StringFormat={}{0:+0;-0;0}}"/>
+                        <Slider x:Name="PairScore" Minimum="-5" Maximum="5" TickFrequency="1" IsSnapToTickEnabled="True"
+                                IsMoveToPointEnabled="True" Style="{StaticResource PlayerGenreGradeSlider}"
+                                VerticalAlignment="Center" AutomationProperties.Name="Similarity from minus 5 to plus 5"/>
                     </DockPanel>
                 </StackPanel>
             </Border>
             <WrapPanel HorizontalAlignment="Right" Margin="0,8,0,0">
                 <Button Content="Cancel" IsCancel="True" Style="{StaticResource PlayerButton}" Margin="0,0,6,0"/>
+                <TextBox x:Name="RatingIterations" Width="48" Margin="0,0,5,0" Style="{StaticResource PlayerTextBox}"
+                         TextChanged="RatingIterations_Changed" AutomationProperties.Name="Backpropagation iterations"
+                         ToolTip="Enter 1 to 1000 iterations"/>
+                <Button x:Name="TrainRatings" Content="Train" Click="TrainRatings_Click"
+                        Style="{StaticResource PlayerButton}" Margin="0,0,6,0"/>
                 <Button x:Name="SaveRating" Content="Save ratings" Click="SaveRating_Click"
                         Style="{StaticResource PlayerPrimaryButton}" IsEnabled="False"/>
             </WrapPanel>
@@ -76,11 +85,11 @@
                                     <Trigger Property="IsMouseOver" Value="True">
                                         <Setter TargetName="Row" Property="Background" Value="#FF1C1C1C"/>
                                     </Trigger>
-                                    <DataTrigger Binding="{Binding RatingLabel}" Value="Positive">
+                                    <DataTrigger Binding="{Binding RatingSign}" Value="1">
                                         <Setter TargetName="Row" Property="Background" Value="#FF17241C"/>
                                         <Setter Property="Foreground" Value="#FFB7DAC1"/>
                                     </DataTrigger>
-                                    <DataTrigger Binding="{Binding RatingLabel}" Value="Negative">
+                                    <DataTrigger Binding="{Binding RatingSign}" Value="-1">
                                         <Setter TargetName="Row" Property="Background" Value="#FF291D1D"/>
                                         <Setter Property="Foreground" Value="#FFDABBBB"/>
                                     </DataTrigger>
@@ -102,7 +111,10 @@
             </ListBox.ItemContainerStyle>
             <ListBox.ItemTemplate>
                 <DataTemplate>
-                    <TextBlock Text="{Binding Name}" ToolTip="{Binding Track.Path}" TextTrimming="CharacterEllipsis"/>
+                    <DockPanel>
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding RatingLabel}" Margin="6,0,0,0"/>
+                        <TextBlock Text="{Binding Name}" ToolTip="{Binding Track.Path}" TextTrimming="CharacterEllipsis"/>
+                    </DockPanel>
                 </DataTemplate>
             </ListBox.ItemTemplate>
         </ListBox>

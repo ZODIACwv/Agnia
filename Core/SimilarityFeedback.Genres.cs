@@ -1,10 +1,18 @@
 using System.Text;
+using Newtonsoft.Json;
 
 namespace Agnia.Core;
 
 internal sealed record GenreDefinition(string Key, string Name, int DefaultGrade = 5, bool Deleted = false,
     string[]? PreviousNames = null);
-internal sealed record PresetAssignment(string Key, Dictionary<string, int> GenreOverrides, int? TempoOverride);
+internal sealed record PresetAssignment(string Key, Dictionary<string, int> GenreOverrides, int? TempoOverride)
+{
+    public int TempoScale => TrackProfile.MaxTempo;
+
+    [JsonConstructor]
+    private PresetAssignment(string key, Dictionary<string, int> genreOverrides, int? tempoOverride, int? tempoScale)
+        : this(key, genreOverrides, tempoOverride is { } tempo ? TrackProfile.ReadTempo(tempo, tempoScale) : null) { }
+}
 
 internal sealed partial class SimilarityFeedback
 {
@@ -29,7 +37,7 @@ internal sealed partial class SimilarityFeedback
             var profile = Presets.GetValueOrDefault(assignment.Key)?.Profile ?? EmptyProfile();
             var values = new Dictionary<string, int>(profile.Genres, Paths);
             foreach (var (name, grade) in Canonicalize(new TrackProfile(assignment.GenreOverrides, 0), preserveZero: true).Genres)
-                if (grade > 0)
+                if (grade != 0)
                     values[name] = grade;
                 else
                     values.Remove(name);
@@ -208,11 +216,11 @@ internal sealed partial class SimilarityFeedback
         var overrides = new Dictionary<string, int>(Paths);
         foreach (var (name, value) in assignment.GenreOverrides ?? [])
             if (NormalizeCatalogName(name) is { } genre)
-                overrides[genre] = Math.Clamp(value, 0, 5);
+                overrides[genre] = Math.Clamp(value, -TrackProfile.MaxGenreGrade, TrackProfile.MaxGenreGrade);
         return assignment with
         {
             GenreOverrides = overrides,
-            TempoOverride = assignment.TempoOverride is { } tempo ? Math.Clamp(tempo, 0, 5) : null
+            TempoOverride = assignment.TempoOverride is { } tempo ? Math.Clamp(tempo, 0, TrackProfile.MaxTempo) : null
         };
     }
 

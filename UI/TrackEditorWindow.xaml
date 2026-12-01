@@ -54,6 +54,12 @@
                     IsEnabled="False" Style="{StaticResource PlayerPrimaryButton}" Margin="0,0,7,0"/>
             <Button x:Name="ExportFullTrack" Content="Export full track…" Click="Export_Click" Style="{StaticResource PlayerButton}"/>
         </WrapPanel>
+        <WrapPanel Margin="0,6,0,0">
+            <Button x:Name="PreviewCut" Content="Preview cut" Click="PreviewCut_Click" IsEnabled="False"
+                    Style="{StaticResource PlayerButton}" Margin="0,0,7,0"/>
+            <Button x:Name="ExportCut" Content="Save without selection…" Tag="Cut" Click="Export_Click" IsEnabled="False"
+                    Style="{StaticResource PlayerButton}"/>
+        </WrapPanel>
         <TextBlock x:Name="ExportStatus" TextWrapping="Wrap" Foreground="#FFB6B6B6" Margin="0,8,0,0"
                    AutomationProperties.LiveSetting="Polite"/>
     </StackPanel>

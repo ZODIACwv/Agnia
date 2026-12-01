@@ -74,8 +74,8 @@
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="{Binding Label}" ToolTip="{Binding Label}" TextTrimming="CharacterEllipsis"
                                                VerticalAlignment="Center" Margin="0,0,5,0"/>
-                                    <Slider x:Name="Grade" Grid.Column="1" Minimum="0" Maximum="5" TickFrequency="1" SmallChange="1" LargeChange="1"
-                                            IsSnapToTickEnabled="True" IsMoveToPointEnabled="True" Style="{StaticResource PlayerPreviewSlider}"
+                                    <Slider x:Name="Grade" Grid.Column="1" Minimum="{Binding Minimum}" Maximum="{Binding Maximum}" TickFrequency="1" SmallChange="1" LargeChange="1"
+                                            IsSnapToTickEnabled="True" IsMoveToPointEnabled="True" Style="{StaticResource PlayerGenreGradeSlider}"
                                             AutomationProperties.Name="{Binding Label}" VerticalAlignment="Center"
                                             Value="{Binding Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                                     <TextBlock Grid.Column="2" Text="{Binding Value, ElementName=Grade, StringFormat={}{0:0}}"

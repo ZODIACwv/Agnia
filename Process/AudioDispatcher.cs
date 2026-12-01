@@ -1,5 +1,7 @@
 ﻿using NAudio.Wave;
 using System.Diagnostics;
+using Agnia.Core;
+using NAudio.Wave.SampleProviders;
 
 public class AudioDispatcher : IDisposable
 {
@@ -27,10 +29,20 @@ public class AudioDispatcher : IDisposable
 
     private IWavePlayer? _output;
     private AudioFileReader? _reader;
+    private PlaybackEffects? _effects;
+    private float[] _equalizer = AudioLevel.EqualizerGains(null);
+    private bool _normalize;
     private readonly List<QueueEntry> _playlist = [];
     private int _currentIndex = -1;
     private float _volume = 0.75f;
     private bool _isChanging;
+
+    internal void ConfigureSound(bool normalize, float[]? equalizer)
+    {
+        _normalize = normalize;
+        _equalizer = AudioLevel.EqualizerGains(equalizer);
+        _effects?.Configure(_normalize, _equalizer);
+    }
 
     public void SetPlaylist(IEnumerable<string> tracks) => SetPlaylist(tracks.Select(path => new QueueEntry(path)));
 
@@ -100,7 +112,9 @@ public class AudioDispatcher : IDisposable
             _output = new WaveOutEvent();
             _output.Volume = _volume;
             _output.PlaybackStopped += OnPlaybackStopped;
-            _output.Init(_reader);
+            _effects = new PlaybackEffects(_reader);
+            _effects.Configure(_normalize, _equalizer);
+            _output.Init(new SampleToWaveProvider(_effects));
             if (play)
                 _output.Play();
             NowPlaying = path;
@@ -174,12 +188,16 @@ public class AudioDispatcher : IDisposable
         }
         _reader?.Dispose();
         _reader = null;
+        _effects = null;
     }
 
     public void Seek(double seconds) 
     { 
-        if (_reader != null) 
-            _reader.CurrentTime = TimeSpan.FromSeconds(seconds); 
+        if (_reader != null)
+        {
+            _reader.CurrentTime = TimeSpan.FromSeconds(seconds);
+            _effects?.Reset();
+        }
     }
 
     public void Pause() 

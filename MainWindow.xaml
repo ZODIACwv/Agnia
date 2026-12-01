@@ -1,4 +1,4 @@
-﻿<Window x:Class="Agnia.MainWindow"
+<Window x:Class="Agnia.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
@@ -163,16 +163,16 @@
         <Grid Grid.Column="1">
             <Grid.RowDefinitions>
                 <RowDefinition Height="*"/>
-                <RowDefinition Height="94"/>
+                <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
             <Border Background="{StaticResource PlayerWindowBackground}" Grid.Row="0">
                 <Grid>
                     <local:TracksMap x:Name="MapOverlay" SizeChanged="MapOverlay_SizeChanged"/>
-                    <Button x:Name="TrackFeedbackButton" Content="Rate similarity" Click="TrackFeedback_Click"
-                            Style="{StaticResource PlayerButton}"
-                            IsEnabled="False" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12,10,0,0"
-                            Padding="10,5"
-                            Panel.ZIndex="8" ToolTip="Mark tracks close to or far from the current track"/>
+                    <StackPanel HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12,10,0,0" Panel.ZIndex="8">
+                        <Button x:Name="TrackFeedbackButton" Content="Rate similarity" Click="TrackFeedback_Click"
+                                Style="{StaticResource PlayerButton}" IsEnabled="False" Padding="10,5"
+                                ToolTip="Mark tracks close to or far from the current track"/>
+                    </StackPanel>
                     <Button x:Name="TogglePlaylist" Content="Playlist ›" Click="TogglePlaylist_Click"
                             Style="{StaticResource PlayerButton}" HorizontalAlignment="Right" VerticalAlignment="Top"
                             Margin="0,10,51,0" Padding="8,5" Panel.ZIndex="8"/>
@@ -185,12 +185,61 @@
                                        TextWrapping="Wrap" FontWeight="SemiBold"/>
                             <TextBlock x:Name="SimilarityCandidate" Margin="0,2,0,6" TextTrimming="CharacterEllipsis"/>
                             <local:TrackPreview x:Name="SuggestionPreview" Width="255"/>
+                            <DockPanel Margin="0,6,0,0">
+                                <TextBlock DockPanel.Dock="Right" Width="24" TextAlignment="Right"
+                                           Text="{Binding Value, ElementName=SimilarityScore, StringFormat={}{0:+0;-0;0}}"/>
+                                <Slider x:Name="SimilarityScore" Minimum="-5" Maximum="5" TickFrequency="1" IsSnapToTickEnabled="True"
+                                        IsMoveToPointEnabled="True" Style="{StaticResource PlayerGenreGradeSlider}"
+                                        AutomationProperties.Name="Similarity from minus 5 to plus 5"/>
+                            </DockPanel>
                             <WrapPanel Margin="0,4,0,0">
-                                <Button Content="Positive" Tag="Positive" Click="SimilarityAnswer_Click"
-                                        Style="{StaticResource PlayerButton}" Margin="0,2,5,0"/>
-                                <Button Content="Negative" Tag="Negative" Click="SimilarityAnswer_Click"
+                                <Button Content="Save rating" Click="SimilarityAnswer_Click"
                                         Style="{StaticResource PlayerButton}" Margin="0,2,5,0"/>
                                 <Button Content="Skip" Click="SkipSimilarity_Click" Style="{StaticResource PlayerButton}" Margin="0,2,0,0"/>
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
+                    <Border x:Name="TempoPrompt" Visibility="Collapsed" Panel.ZIndex="8"
+                            HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="12,0,12,32" Width="244"
+                            Padding="10,8" Background="#FF121212" BorderBrush="{StaticResource PlayerPaneBorder}"
+                            TextElement.Foreground="White" BorderThickness="1" CornerRadius="8">
+                        <StackPanel>
+                            <TextBlock Text="How fast does this track feel?" FontWeight="SemiBold"/>
+                            <TextBlock x:Name="TempoPromptHint" Foreground="#FFB6B6B6" Margin="0,3"/>
+                            <DockPanel Margin="0,2,0,6">
+                                <TextBlock DockPanel.Dock="Right" Width="24" TextAlignment="Right"
+                                           Text="{Binding Value, ElementName=TempoPromptSlider, StringFormat={}{0:0}}" />
+                                <Slider x:Name="TempoPromptSlider" Minimum="1" Maximum="10" TickFrequency="1"
+                                        IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
+                                        Style="{StaticResource PlayerPreviewSlider}" AutomationProperties.Name="Tempo 1 to 10"/>
+                            </DockPanel>
+                            <WrapPanel>
+                                <Button Content="Save tempo" Click="SaveTempoPrompt_Click" Style="{StaticResource PlayerPrimaryButton}" Margin="0,0,5,0"/>
+                                <Button Content="Skip" Click="SkipTempoPrompt_Click" Style="{StaticResource PlayerButton}"/>
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
+                    <Border x:Name="GenrePrompt" Visibility="Collapsed" Panel.ZIndex="8"
+                            HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="12,0,12,32"
+                            Padding="10,8" Background="#FF121212" BorderBrush="{StaticResource PlayerPaneBorder}"
+                            TextElement.Foreground="White" MaxWidth="400" BorderThickness="1" CornerRadius="8">
+                        <StackPanel>
+                            <TextBlock Text="What genre is this track?" FontWeight="SemiBold"/>
+                            <ItemsControl x:Name="GenreSuggestions" Margin="0,3,0,3">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <DockPanel Margin="0,2,0,0">
+                                            <Button DockPanel.Dock="Right" Content="×" Click="RejectGenre_Click"
+                                                    Style="{StaticResource PlayerButton}" Foreground="#FFE2AAAA" Width="29" Margin="4,0,0,0"
+                                                    ToolTip="{Binding RejectionLabel}" AutomationProperties.Name="{Binding RejectionLabel}"/>
+                                            <Button Content="{Binding Label}" Click="ConfirmGenre_Click" Style="{StaticResource PlayerButton}"/>
+                                        </DockPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <WrapPanel>
+                                <Button Content="Other genre…" Click="OtherGenre_Click" Style="{StaticResource PlayerButton}" Margin="0,0,5,0"/>
+                                <Button Content="Skip" Click="SkipGenre_Click" Style="{StaticResource PlayerButton}"/>
                             </WrapPanel>
                         </StackPanel>
                     </Border>
@@ -273,6 +322,24 @@
                                       Margin="0,10,0,0" Checked="CanvasSetting_Changed" Unchecked="CanvasSetting_Changed"/>
                             <CheckBox x:Name="LearnFromSwitchesCheck" Content="Learn from manual track switches" Foreground="White"
                                       Margin="0,7,0,0" Checked="CanvasSetting_Changed" Unchecked="CanvasSetting_Changed"/>
+                            <CheckBox x:Name="AutoFillTempoCheck" Content="Estimate tempo in the genre editor" Foreground="White"
+                                      Margin="0,7,0,0" Checked="CanvasSetting_Changed" Unchecked="CanvasSetting_Changed"/>
+                            <Button Content="Sound settings…" Click="SoundSettings_Click" Style="{StaticResource PlayerButton}" Margin="0,7,0,0"/>
+                            <CheckBox x:Name="AlwaysShowWaveformCheck" Content="Always show timeline waveform" Foreground="White"
+                                      Margin="0,9,0,3" Checked="CanvasSetting_Changed" Unchecked="CanvasSetting_Changed"/>
+                            <ComboBox x:Name="WaveformStylePicker" Style="{StaticResource PlayerTrackPicker}"
+                                      SelectionChanged="WaveformStyle_Changed" AutomationProperties.Name="Timeline waveform style">
+                                <ComboBoxItem Content="Smooth waveform"/>
+                                <ComboBoxItem Content="Vertical bars"/>
+                            </ComboBox>
+                            <DockPanel Margin="0,10,0,0">
+                                <TextBox x:Name="TrainingIterationsInput" DockPanel.Dock="Right" Width="48" Margin="5,0,0,0"
+                                         Style="{StaticResource PlayerTextBox}" TextChanged="TrainingIterations_Changed"
+                                         AutomationProperties.Name="Backpropagation iterations" ToolTip="Enter 1 to 1000 iterations"/>
+                                <Button x:Name="TrainModelButton" Content="Run backpropagation" Click="TrainModel_Click"
+                                        Style="{StaticResource PlayerButton}"/>
+                            </DockPanel>
+                            <TextBlock x:Name="TrainingStatus" Foreground="#FFB6B6B6" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
                             <Border Margin="0,12,0,0" Padding="8,7"
                                     Background="#FF1A1A1A" BorderBrush="{StaticResource PlayerControlBorder}"
                                     BorderThickness="1" CornerRadius="4" Cursor="Hand"
@@ -287,6 +354,7 @@
                                 <Button Content="Export genres…" Tag="Genres" Click="ShareExport_Click" Style="{StaticResource PlayerButton}" Margin="0,0,4,0"/>
                                 <Button Content="Import genres…" Tag="Genres" Click="ShareImport_Click" Style="{StaticResource PlayerButton}"/>
                             </UniformGrid>
+                            <Button Content="Phone sync…" Click="MobileSync_Click" Style="{StaticResource PlayerButton}" Margin="0,7,0,0"/>
                             <Button Content="Genres and presets…" Click="ManageGenres_Click" Style="{StaticResource PlayerButton}" Margin="0,7,0,0"/>
                         </StackPanel>
                         </ScrollViewer>
@@ -314,14 +382,16 @@
                     <Grid.RowDefinitions>
                         <RowDefinition Height="32"/>
                         <RowDefinition Height="33"/>
-                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="21"/>
                     </Grid.RowDefinitions>
+                    <Border x:Name="WaveformSpace" Grid.Row="2" Height="0" IsHitTestVisible="False"/>
                     <Grid Grid.Row="0" HorizontalAlignment="Center">
                         <Image Name="BackButton"  VerticalAlignment="Center" Cursor="Hand" Height="20" Source="/Res/Back.png" Margin="0,0,60,0" MouseUp="BackButton_MouseUp"/>
                         <Image x:Name="PlayButton" VerticalAlignment="Center" Cursor="Hand" Source="/Res/Play.png" Height="20" MouseUp="PlayButton_MouseUp"/>
                         <Image Name="ForwardButton"  VerticalAlignment="Center" Cursor="Hand" Height="20" Source="/Res/Forward.png" Margin="60,0,0,0" MouseUp="ForwardButton_MouseUp"/>
                     </Grid>
-                    <Grid Grid.Row="1" Margin="8,0" Grid.IsSharedSizeScope="True">
+                    <Grid Grid.Row="1" Margin="8,0" Grid.IsSharedSizeScope="True" Panel.ZIndex="1">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" SharedSizeGroup="PlayerTitleGutter"/>
                             <ColumnDefinition Width="*"/>
@@ -333,21 +403,21 @@
                                HorizontalContentAlignment="Center" VerticalContentAlignment="Center" ClipToBounds="True"
                                FontFamily="Bahnschrift SemiCondensed" FontSize="20" SizeChanged="CurrentTrackName_SizeChanged"/>
                     </Grid>
-                    <DockPanel Grid.Row="2" Margin="0,-5,0,0">
+                    <DockPanel Grid.Row="3" Margin="0,-5,0,0">
                     <StackPanel x:Name="VolumeIconPanel" DockPanel.Dock="Left"
                                 HorizontalAlignment="Left" VerticalAlignment="Center"
                                 Margin="0,0,5,0" Width="16" Orientation="Vertical"
                                 MouseEnter="VolumeIcon_MouseEnter" MouseLeave="VolumeIcon_MouseLeave">
-                        <Popup x:Name="VolumePopup" Placement="Top"
+                        <Popup x:Name="VolumePopup" Placement="Top" PopupAnimation="Fade"
                                PlacementTarget="{Binding ElementName=VolumeIconPanel}"
                                HorizontalOffset="-4"
                                StaysOpen="True" AllowsTransparency="True">
                             <Border x:Name="VolumePopupBorder"
                                     Background="#FF121212" BorderBrush="{StaticResource PlayerControlBorder}"
                                     BorderThickness="1" CornerRadius="4"
-                                    Padding="4" Width="30" Height="110"
+                                    Padding="4" Width="30" Height="190"
                                     MouseLeave="VolumePopup_MouseLeave">
-                                <Grid x:Name="VolumeSliderBar" Height="80" Width="16"
+                                <Grid x:Name="VolumeSliderBar" Height="160" Width="16"
                                       VerticalAlignment="Center"
                                       Background="Transparent" Cursor="Hand"
                                       MouseDown="VolumeSlider_MouseDown"
@@ -372,7 +442,7 @@
                     <Button x:Name="TrackProfileButton" DockPanel.Dock="Right" Content="Genre" Click="TrackProfile_Click"
                             Style="{StaticResource PlayerButton}" Margin="8,0,0,0" Padding="6,1" MinHeight="20"
                             VerticalAlignment="Center" IsEnabled="False" ToolTip="Rate the current track's genres and tempo"/>
-                    <Popup x:Name="TrackProfilePopup" PlacementTarget="{Binding ElementName=TrackProfileButton}"
+                    <Popup x:Name="TrackProfilePopup" PlacementTarget="{Binding ElementName=TrackProfileButton}" PopupAnimation="Fade"
                            Placement="Top" AllowsTransparency="True" StaysOpen="True" VerticalOffset="-6">
                         <Border Width="335" Padding="10" CornerRadius="6" Background="#FF121212"
                                 BorderBrush="{StaticResource PlayerControlBorder}" BorderThickness="1"
@@ -385,11 +455,21 @@
                                                TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
                                 </DockPanel>
                                 <DockPanel Margin="0,0,0,5">
-                                    <Button DockPanel.Dock="Right" Content="Manage…" Click="ManageGenres_Click"
+                                    <Button x:Name="ProfileManage" DockPanel.Dock="Right" Content="Manage…" Click="ManageGenres_Click"
                                             Style="{StaticResource PlayerButton}" Margin="5,0,0,0"/>
                                     <ComboBox x:Name="ProfilePresetPicker" Style="{StaticResource PlayerTrackPicker}" DisplayMemberPath="Name"
                                               SelectionChanged="ProfilePreset_Changed" AutomationProperties.Name="Genre presets"/>
                                 </DockPanel>
+                                <DockPanel x:Name="ProfileLearning" Visibility="Collapsed" Margin="0,3,0,6">
+                                    <Button DockPanel.Dock="Right" Content="Cancel" Click="CancelGenreRefinement_Click"
+                                            Style="{StaticResource PlayerButton}" Margin="6,0,0,0"/>
+                                    <StackPanel>
+                                        <TextBlock Text="Preparing suggested genre grades…" Foreground="#FFD2D2D2" Margin="0,0,0,4"/>
+                                        <ProgressBar Height="3" IsIndeterminate="True"/>
+                                    </StackPanel>
+                                </DockPanel>
+                                <ItemsControl x:Name="ProfileTempo" ItemTemplate="{Binding ItemTemplate, ElementName=ProfileSliders}"/>
+                                <Border Background="{StaticResource PlayerPaneBorder}" Height="1" Margin="0,5,0,5"/>
                                 <Grid Margin="0,0,0,5">
                                         <TextBox x:Name="ProfileGenreInput" Style="{StaticResource PlayerTextBox}" MaxLength="60"
                                                  TextChanged="ProfileGenreInput_Changed" AutomationProperties.Name="Filter genre sliders"/>
@@ -423,9 +503,9 @@
                                                     </Grid.ColumnDefinitions>
                                                     <TextBlock Text="{Binding Name}" ToolTip="{Binding Name}"
                                                                VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                                    <Slider x:Name="GradeSlider" Grid.Column="1" Minimum="0" Maximum="5" TickFrequency="1"
+                                                    <Slider x:Name="GradeSlider" Grid.Column="1" Minimum="{Binding Minimum}" Maximum="{Binding Maximum}" TickFrequency="1"
                                                             IsSnapToTickEnabled="True" IsMoveToPointEnabled="True" SmallChange="1" LargeChange="1"
-                                                            Style="{StaticResource PlayerPreviewSlider}" VerticalAlignment="Center"
+                                                            Style="{StaticResource PlayerGenreGradeSlider}" VerticalAlignment="Center"
                                                             Value="{Binding Value, Mode=OneWay}" ValueChanged="ProfileGrade_Changed"
                                                             AutomationProperties.Name="{Binding Name}"/>
                                                     <TextBlock Grid.Column="2" Text="{Binding Value, ElementName=GradeSlider, StringFormat={}{0:0}}"
@@ -443,9 +523,10 @@
                                 <TextBlock x:Name="ProfileStatus" Foreground="#FFB6B6B6" TextWrapping="Wrap"
                                            AutomationProperties.LiveSetting="Polite"/>
                                 <DockPanel Margin="0,6,0,0">
-                                    <Button DockPanel.Dock="Right" Content="Save" Click="TrackProfileSave_Click"
+                                    <Button x:Name="ProfileSave" DockPanel.Dock="Right" Content="Save" Click="TrackProfileSave_Click"
                                             Style="{StaticResource PlayerPrimaryButton}"/>
-                                    <TextBlock Text="0 Unrated · 5 Strongest / fastest" Foreground="#FFACACAC" VerticalAlignment="Center"/>
+                                    <TextBlock Text="−5 Ruled out · 0 Unrated · +5 Strong match" Foreground="#FFACACAC"
+                                               VerticalAlignment="Center" TextWrapping="Wrap"/>
                                 </DockPanel>
                             </StackPanel>
                         </Border>
@@ -455,8 +536,13 @@
                     <Grid x:Name="TrackTimelineBar" Height="20" Background="Transparent"
                           MouseDown="Slider_MouseDown" 
                           MouseMove="Slider_MouseMove"
+                          MouseEnter="Timeline_MouseEnter" MouseLeave="Timeline_MouseLeave"
                           SizeChanged="TrackTimeline_SizeChanged" Cursor="Hand" Margin="10,0"
                           VerticalAlignment="Center">
+                        <Canvas IsHitTestVisible="False">
+                            <local:WaveformView x:Name="TrackWaveform" Height="36" Canvas.Bottom="11"
+                                                Width="{Binding ActualWidth, ElementName=TrackTimelineBar}" Visibility="Collapsed"/>
+                        </Canvas>
                         <Border Background="#FF464646" Height="4" CornerRadius="2" VerticalAlignment="Center"/>
 
                         <Border x:Name="PartProgress" Background="#1DB954" Height="4" CornerRadius="2" 

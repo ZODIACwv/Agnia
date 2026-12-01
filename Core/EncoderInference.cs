@@ -16,13 +16,16 @@ internal class EncoderInference
     private const int ModelWindowFrames = 2048;
     private const int FeatureBins = 64;
 
-    public EncoderInference(string modelPath)
+    public EncoderInference(string modelPath, bool useCuda = true)
     {
-        SessionOptions options = new();
+        using SessionOptions options = new();
+#if ANDROID
+        options.IntraOpNumThreads = Math.Clamp(Environment.ProcessorCount - 1, 1, 4);
+#endif
         try
         {
-            options.AppendExecutionProvider_CUDA(0);
-            Debug.WriteLine("CUDA initialized, running on GPU");
+            if (useCuda)
+                options.AppendExecutionProvider_CUDA(0);
         }
         catch (Exception ex)
         {

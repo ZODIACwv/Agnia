@@ -116,6 +116,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         TracksView.Filter = MatchesSearch;
 
         InitializeComponent();
+        Closed += (_, _) => _waveformRead?.Cancel();
 
         DataContext = this;
         InitializeTray();
@@ -131,7 +132,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         _aud.OnTrackChanged += PlaybackChanged;
         Loaded += (_, _) =>
         {
-            if (_similarity.Projector() is not null)
+            if (_similarity.HasNeighborConstraints || _similarity.Projector() is not null)
                 RefreshPersonalizedMap();
         };
 
@@ -192,6 +193,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             if (cachedDir.Length > 0 && Directory.Exists(cachedDir))
                 _workingDirectoryPath = cachedDir;
         }
+        ApplySoundSettings();
         ApplyVolume(_canvasSettings.Volume);
         ApplyPaneVisibility();
     }
@@ -219,6 +221,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         Dispatcher.Invoke(() =>
         {
             CancelSimilarityPrompt(resumePreview: !reset);
+            CloseGenrePrompt();
+            CloseTempoPrompt();
             NowLoading = string.Empty;
             MapOverlay.Visibility = Visibility.Hidden;
             if (reset)
@@ -272,7 +276,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                 _similarity.PrepareForTracks(tracks));
             Clasterizer.CalculateCoordinates(tracks, project);
             tracks = Clasterizer.NormalizePositions(tracks);
-            tracks = Clasterizer.GetOrderedByDistanceTracks(tracks, project, pairWeight);
+            tracks = Clasterizer.GetOrderedByDistanceTracks(tracks, project, pairWeight, preserveFirstTrack: false);
 
             Dispatcher.Invoke(() => ApplyLoadedTracks(tracks, reset));
         }
@@ -403,6 +407,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     {
         CancelPendingPlay();
         CancelSimilarityPrompt(resumePreview: false);
+        CloseGenrePrompt();
+        CloseTempoPrompt();
         _trackListening.Reset();
         _transitionSource = null;
         SetPlayingTrack(null);
@@ -430,6 +436,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                 playing = track;
         }
         _currentTrack = playing;
+        LoadPlaybackWaveform(playing?.Path);
         TrackProfileButton.IsEnabled = playing is not null || TrackProfilePopup.IsOpen;
         UpdatePlaylistRowPlayback();
         EditTrackButton.IsEnabled = TrackForEditing() is not null;
@@ -506,6 +513,11 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         ShowNameOnHoverCheck.IsChecked = _canvasSettings.ShowNameOnHover;
         AskForSimilarityCheck.IsChecked = _canvasSettings.AskForSimilarity;
         LearnFromSwitchesCheck.IsChecked = _canvasSettings.LearnFromManualSwitches;
+        AutoFillTempoCheck.IsChecked = _canvasSettings.AutoFillTempo;
+        AlwaysShowWaveformCheck.IsChecked = _canvasSettings.AlwaysShowWaveform;
+        WaveformStylePicker.SelectedIndex = _canvasSettings.WaveformBars ? 1 : 0;
+        UpdateWaveform();
+        TrainingIterationsInput.Text = _canvasSettings.TrainingIterations.ToString();
         MapOverlay.HideFilteredPoints = _canvasSettings.HideFilteredPoints;
         MapOverlay.PointSize = _canvasSettings.PointSize;
         PointSizeValueLabel.Text = $"{Math.Round(_canvasSettings.PointSize)}";
@@ -531,8 +543,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private void CanvasSettingsButton_MouseUp(object sender, MouseButtonEventArgs e)
     {
-        bool open = CanvasSettingsPanel.Visibility != Visibility.Visible;
-        CanvasSettingsPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        PanelMotion.SetShown(CanvasSettingsPanel, !PanelMotion.IsShown(CanvasSettingsPanel), rise: -6);
         PointSizePopup.IsOpen = false;
     }
 
@@ -544,6 +555,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         _canvasSettings.ShowNameOnHover = ShowNameOnHoverCheck.IsChecked == true;
         _canvasSettings.AskForSimilarity = AskForSimilarityCheck.IsChecked == true;
         _canvasSettings.LearnFromManualSwitches = LearnFromSwitchesCheck.IsChecked == true;
+        _canvasSettings.AutoFillTempo = AutoFillTempoCheck.IsChecked == true;
+        _canvasSettings.AlwaysShowWaveform = AlwaysShowWaveformCheck.IsChecked == true;
+        UpdateWaveform();
         if (!_canvasSettings.AskForSimilarity)
             CancelSimilarityPrompt();
         if (_similarity.UseTransitions != _canvasSettings.LearnFromManualSwitches)
@@ -1050,16 +1064,12 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         double height = VolumeSliderBar.ActualHeight;
         double clampedY = Math.Clamp(e.GetPosition(VolumeSliderBar).Y, 0, height);
 
-        _volume = (float)(1.0 - clampedY / height);
-        VolumeProgress.Height = _volume * height;
-        VolumeThumbTransform.Y = clampedY - 6;
-
-        _aud.Volume = _volume;
+        ApplyVolume((float)(1.0 - clampedY / height));
         _canvasSettings.Volume = _volume;
         _canvasSettings.Save();
     }
 
-    private void ApplyVolume(float volume, double sliderHeight = 80)
+    private void ApplyVolume(float volume)
     {
         _volume = Math.Clamp(volume, 0f, 1f);
         _aud.Volume = _volume;
@@ -1068,8 +1078,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             _ratingWindow.PreviewVolume = _volume;
         if (_editorWindow is not null)
             _editorWindow.PreviewVolume = _volume;
-        VolumeProgress.Height = _volume * sliderHeight;
-        VolumeThumbTransform.Y = (1.0 - _volume) * sliderHeight - 6;
+        VolumeProgress.Height = _volume * VolumeSliderBar.Height;
+        VolumeThumbTransform.Y = (1.0 - _volume) * VolumeSliderBar.Height - 6;
     }
 
     private void TopestModeButtonClicked(object sender, RoutedEventArgs e)

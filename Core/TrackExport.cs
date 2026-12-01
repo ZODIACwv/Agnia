@@ -6,7 +6,10 @@ namespace Agnia.Core;
 
 internal static class TrackExport
 {
-    internal static void Save(string source, string destination, (double Start, double End)? excerpt)
+    internal enum SelectionMode { Keep, Remove, PreviewRemoval }
+
+    internal static void Save(string source, string destination, (double Start, double End)? excerpt,
+        SelectionMode mode = SelectionMode.Keep)
     {
         destination = Path.GetFullPath(destination);
         if (string.Equals(Path.GetFullPath(source), destination, StringComparison.OrdinalIgnoreCase))
@@ -23,10 +26,16 @@ internal static class TrackExport
                 double end = Math.Min(range.End, reader.TotalTime.TotalSeconds);
                 if (!double.IsFinite(range.Start) || !double.IsFinite(end) || range.Start < 0 || end - range.Start < 0.01)
                     throw new ArgumentException("Choose an excerpt at least 0.01 seconds long.");
-                samples = new OffsetSampleProvider(reader)
+                double duration = reader.TotalTime.TotalSeconds;
+                samples = mode switch
                 {
-                    SkipOver = TimeSpan.FromSeconds(range.Start),
-                    Take = TimeSpan.FromSeconds(end - range.Start)
+                    SelectionMode.Remove => new AudioCutSampleProvider(reader, duration, range.Start, end),
+                    SelectionMode.PreviewRemoval => AudioCutSampleProvider.Preview(reader, duration, range.Start, end),
+                    _ => new OffsetSampleProvider(reader)
+                    {
+                        SkipOver = TimeSpan.FromSeconds(range.Start),
+                        Take = TimeSpan.FromSeconds(end - range.Start)
+                    }
                 };
             }
 

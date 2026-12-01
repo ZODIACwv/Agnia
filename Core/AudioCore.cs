@@ -2,7 +2,6 @@
 using NAudio.Wave;
 using System.Diagnostics;
 using System.IO;
-using System.Windows;
 
 namespace Agnia.Core;
 
@@ -12,19 +11,33 @@ internal class AudioCore
     const ushort batchSize = 1024;
     const byte freqToBinsDivider = 16;
 
+#if !ANDROID
     public static IEnumerable<float> ProcessAudio(string path)
     {
         using AudioFileReader r = new(path);
         var outFormat = new WaveFormat(22050, 1);
         using var resampler = new MediaFoundationResampler(r, outFormat);
-        var sampleProvider = resampler.ToSampleProvider();
+        foreach (float value in ProcessSamples(resampler.ToSampleProvider(), CancellationToken.None))
+            yield return value;
+    }
+#endif
 
+    internal static IEnumerable<float> ProcessSamples(ISampleProvider sampleProvider, CancellationToken cancellationToken)
+    {
         float[] buffer = new float[windowSize];
         Complex[] complexBuffer = new Complex[batchSize];
 
         while (true)
         {
-            int read = sampleProvider.Read(buffer, 0, windowSize);
+            cancellationToken.ThrowIfCancellationRequested();
+            int read = 0;
+            while (read < windowSize)
+            {
+                int count = sampleProvider.Read(buffer, read, windowSize - read);
+                if (count == 0)
+                    break;
+                read += count;
+            }
             if (read < windowSize) break;
 
             for (int i = 0; i < batchSize; i++)
@@ -48,6 +61,7 @@ internal class AudioCore
         }
     }
 
+#if !ANDROID
     internal static IEnumerable<string> GenerateBinFile(string inputPath, string outputPath)
     {
         var files = Clasterizer.CollectMp3Files(inputPath);
@@ -77,4 +91,5 @@ internal class AudioCore
             yield return $"Processed {file}: {valuesWritten} values ({valuesWritten / 64} time frames @ 64 bins)";
         }
     }
+#endif
 }

@@ -15,6 +15,12 @@ public sealed class CanvasSettings
     public float Volume { get; set; } = 1f;
     public bool LearnFromManualSwitches { get; set; }
     public bool AskForSimilarity { get; set; } = true;
+    public bool AutoFillTempo { get; set; }
+    public bool AlwaysShowWaveform { get; set; }
+    public bool WaveformBars { get; set; }
+    public bool NormalizeSound { get; set; }
+    public float[]? EqualizerGains { get; set; }
+    public int TrainingIterations { get; set; } = SimilarityFeedback.DefaultTrainingIterations;
 
     public static string FilePath => Path.Combine(AppStorage.Root, "CanvasSettings.json");
 
@@ -31,6 +37,7 @@ public sealed class CanvasSettings
             loaded.PlaylistWidth = Math.Clamp(loaded.PlaylistWidth, 200, 2000);
             loaded.PlaylistPaneWidth = Math.Clamp(loaded.PlaylistPaneWidth, 200, 2000);
             loaded.Volume = Math.Clamp(loaded.Volume, 0f, 1f);
+            loaded.TrainingIterations = Math.Clamp(loaded.TrainingIterations, 1, SimilarityFeedback.MaxTrainingIterations);
             return loaded;
         }
         catch (Exception ex)

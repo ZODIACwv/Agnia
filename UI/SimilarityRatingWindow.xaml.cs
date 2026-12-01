@@ -13,21 +13,23 @@ namespace Agnia;
 
 public partial class SimilarityRatingWindow : Window
 {
-    private sealed class Choice(TrackPosition track, bool? existing) : INotifyPropertyChanged
+    private sealed class Choice(TrackPosition track, int? existing) : INotifyPropertyChanged
     {
-        private readonly bool? _existing = existing;
+        private readonly int? _existing = existing;
         public string Name { get; } = Clasterizer.FormatTrackName(track.Path!, false);
         public TrackPosition Track { get; } = track;
-        public bool? Rating { get; private set; } = existing;
-        public string RatingLabel => Rating switch { true => "Positive", false => "Negative", _ => string.Empty };
+        public int? Rating { get; private set; } = existing;
+        public string RatingLabel => Rating is { } grade ? grade.ToString("+0;-0;0") : string.Empty;
+        public int? RatingSign => Rating is { } grade ? Math.Sign(grade) : null;
         public bool Changed => Rating != _existing;
         public bool IsPlaying { get; private set; }
         public event PropertyChangedEventHandler? PropertyChanged;
 
-        internal void SetRating(bool? rating)
+        internal void SetRating(int? rating)
         {
             Rating = rating;
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(RatingLabel)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(RatingSign)));
         }
 
         internal void SetPlaying(bool playing)
@@ -44,16 +46,21 @@ public partial class SimilarityRatingWindow : Window
     private Choice? _playingChoice;
     private bool _refreshingFilter;
     private string _query = string.Empty;
-    private bool? _ratingFilter;
+    private int? _ratingFilter;
+    private readonly Action<int> _saveIterations;
+    internal bool TrainingRequested { get; private set; }
 
     internal SimilarityRatingWindow(TrackPosition anchor, IEnumerable<TrackPosition> choices,
-        IReadOnlyDictionary<string, bool> savedRatings, float volume, Action<bool> previewChanged)
+        IReadOnlyDictionary<string, int> savedRatings, float volume, Action<bool> previewChanged,
+        int iterations, Action<int> saveIterations)
     {
         _choices = choices.Select(track => new Choice(track,
-                savedRatings.TryGetValue(track.Path!, out bool close) ? close : null))
+                savedRatings.TryGetValue(track.Path!, out int grade) ? grade : null))
             .OrderBy(choice => choice.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
         _choicesView = new ListCollectionView(_choices);
+        _saveIterations = saveIterations;
         InitializeComponent();
+        RatingIterations.Text = iterations.ToString();
         Title = $"Rate similarity · {Clasterizer.FormatTrackName(anchor.Path!, false)}";
         _choicesView.Filter = item => item is Choice choice && (_selected.Contains(choice) || MatchesFilter(choice));
         TrackChoices.ItemsSource = _choicesView;
@@ -77,15 +84,17 @@ public partial class SimilarityRatingWindow : Window
         Closed += (_, _) => Preview.Stop();
     }
 
-    internal IEnumerable<(TrackPosition Track, bool? Close)> Changes =>
-        _choices.Where(choice => choice.Changed).Select(choice => (choice.Track, choice.Rating));
+    internal (TrackPosition Track, int? Score)[] Changes =>
+        _choices.Where(choice => choice.Changed).Select(choice => (choice.Track, choice.Rating)).ToArray();
 
     internal void StopPreview() => Preview.Stop();
 
     internal float PreviewVolume { set => Preview.Volume = value; }
 
+    internal void ConfigureSound(bool normalize, float[] gains) => Preview.ConfigureSound(normalize, gains);
+
     private bool MatchesFilter(Choice choice) =>
-        (_ratingFilter is null || choice.Rating == _ratingFilter) &&
+        (_ratingFilter is null || choice.RatingSign == _ratingFilter) &&
         choice.Name.Contains(_query, StringComparison.CurrentCultureIgnoreCase);
 
     private void TrackSearch_Changed(object sender, TextChangedEventArgs e)
@@ -99,7 +108,7 @@ public partial class SimilarityRatingWindow : Window
     {
         if (e.OriginalSource != RatingFilter)
             return;
-        _ratingFilter = RatingFilter.SelectedIndex switch { 1 => true, 2 => false, _ => null };
+        _ratingFilter = RatingFilter.SelectedIndex switch { 1 => 1, 2 => -1, 3 => 0, _ => null };
         if (TrackChoices is not null)
             RefreshFilter();
     }
@@ -140,6 +149,8 @@ public partial class SimilarityRatingWindow : Window
             if (animate)
                 AnimatePreview(next is not null);
         }
+        var grades = _selected.Select(choice => choice.Rating).Distinct().Take(2).ToArray();
+        PairScore.Value = grades.Length == 1 ? grades[0] ?? 0 : 0;
         UpdateRatingActions();
         if (removed.Any(choice => !MatchesFilter(choice)))
             Dispatcher.InvokeAsync(RefreshFilter, DispatcherPriority.DataBind);
@@ -173,7 +184,7 @@ public partial class SimilarityRatingWindow : Window
 
     private void Mark_Click(object sender, RoutedEventArgs e)
     {
-        bool? rating = ((Button)sender).Tag switch { "Positive" => true, "Negative" => false, _ => null };
+        int? rating = ReferenceEquals(sender, ClearRating) ? null : (int)PairScore.Value;
         foreach (var choice in _selected)
             choice.SetRating(rating);
         UpdateRatingActions();
@@ -183,7 +194,25 @@ public partial class SimilarityRatingWindow : Window
     {
         ClearRating.Visibility = _selected.Any(choice => choice.Rating.HasValue) ? Visibility.Visible : Visibility.Collapsed;
         SaveRating.IsEnabled = _choices.Any(choice => choice.Changed);
+        TrainRatings.Content = SaveRating.IsEnabled ? "Save and train" : "Train";
     }
 
     private void SaveRating_Click(object sender, RoutedEventArgs e) => DialogResult = true;
+
+    private void RatingIterations_Changed(object sender, TextChangedEventArgs e)
+    {
+        if (RatingIterations is null || TrainRatings is null)
+            return;
+        bool valid = int.TryParse(RatingIterations.Text, out int iterations) &&
+            iterations is >= 1 and <= SimilarityFeedback.MaxTrainingIterations;
+        TrainRatings.IsEnabled = valid;
+        if (valid)
+            _saveIterations(iterations);
+    }
+
+    private void TrainRatings_Click(object sender, RoutedEventArgs e)
+    {
+        TrainingRequested = true;
+        DialogResult = true;
+    }
 }

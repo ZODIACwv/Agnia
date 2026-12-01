@@ -6,7 +6,6 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
-using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
@@ -20,17 +19,25 @@ public partial class TrackPreview : UserControl
     private const double TimelineInset = 4.5;
     private readonly DispatcherTimer _timer;
     private string? _path;
-    private MediaPlayer? _player;
+    private PreviewAudio? _player;
     private double _duration;
     private double _start;
     private double _end = 1;
     private bool _isPlaying;
-    private bool _playWhenReady;
     private bool _updatingPosition;
     private float _volume = 1f;
+    private bool _normalize;
+    private float[] _gains = AudioLevel.EqualizerGains(null);
+
+    internal void ConfigureSound(bool normalize, float[] gains)
+    {
+        (_normalize, _gains) = (normalize, gains);
+        _player?.ConfigureSound(normalize, gains);
+    }
 
     internal event Action<bool>? ActiveChanged;
     internal event Action? ExcerptChanged;
+    internal double Duration => _duration;
     internal (double Start, double End)? Excerpt => _duration > 0 ? (_start * _duration, _end * _duration) : null;
 
     internal float Volume
@@ -108,42 +115,32 @@ public partial class TrackPreview : UserControl
             return;
         }
 
-        _playWhenReady = playWhenReady;
-        var player = new MediaPlayer { Volume = _volume };
-        _player = player;
-        player.MediaOpened += (_, _) =>
+        try
         {
-            if (!ReferenceEquals(player, _player))
-                return;
-            if (!player.NaturalDuration.HasTimeSpan || player.NaturalDuration.TimeSpan.TotalSeconds <= 0)
+            var player = new PreviewAudio(path, _volume, _normalize, _gains);
+            _player = player;
+            if (player.Duration <= 0)
             {
                 Stop("Preview unavailable");
                 return;
             }
-
-            _duration = player.NaturalDuration.TimeSpan.TotalSeconds;
+            player.Ended += error => Dispatcher.InvokeAsync(() =>
+            {
+                if (!ReferenceEquals(player, _player) || !_isPlaying)
+                    return;
+                if (error is null)
+                    PauseAtEnd();
+                else
+                    Stop("Preview unavailable");
+            });
+            _duration = player.Duration;
             PreviewPosition.IsEnabled = true;
             RangeHandles.Visibility = RangeLine.Visibility = Visibility.Visible;
             SetPosition(_start, seek: true);
             UpdateRangeHandles();
             ExcerptChanged?.Invoke();
-            if (_playWhenReady)
+            if (playWhenReady)
                 Play();
-        };
-        player.MediaEnded += (_, _) =>
-        {
-            if (ReferenceEquals(player, _player) && _isPlaying)
-                PauseAtEnd();
-        };
-        player.MediaFailed += (_, _) =>
-        {
-            if (ReferenceEquals(player, _player))
-                Stop("Preview unavailable");
-        };
-        PreviewStatus.Text = "Opening…";
-        try
-        {
-            player.Open(new Uri(Path.GetFullPath(path)));
         }
         catch (Exception ex)
         {
@@ -158,15 +155,12 @@ public partial class TrackPreview : UserControl
             SetPlaying(false);
         else if (_player is null)
             OpenPreview(playWhenReady: true);
-        else if (_duration == 0)
-            _playWhenReady = !_playWhenReady;
         else
             Play();
     }
 
     private void Play()
     {
-        _playWhenReady = false;
         if (PreviewPosition.Value < _start || PreviewPosition.Value >= _end)
             SetPosition(_start, seek: true);
         SetPlaying(true);
@@ -180,7 +174,13 @@ public partial class TrackPreview : UserControl
         if (active)
         {
             ActiveChanged?.Invoke(true);
-            _player?.Play();
+            try { _player?.Play(); }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine(ex);
+                Stop("Preview unavailable");
+                return;
+            }
             _timer.Start();
         }
         else
@@ -199,8 +199,7 @@ public partial class TrackPreview : UserControl
         SetPlaying(false);
         var player = _player;
         _player = null;
-        player?.Close();
-        _playWhenReady = false;
+        player?.Dispose();
         _duration = 0;
         PreviewPosition.IsEnabled = false;
         RangeHandles.Visibility = RangeLine.Visibility = Visibility.Hidden;

@@ -26,6 +26,8 @@ public partial class MainWindow
     private void PlaybackChanged(AudioDispatcher.PlaybackChange change)
     {
         CancelSimilarityPrompt(resumePreview: false);
+        CloseGenrePrompt();
+        CloseTempoPrompt();
         double previousListening = _trackListening.Elapsed.TotalSeconds;
         _trackListening.Restart();
         SyncCurrentTrackUi(change.Path);
@@ -49,9 +51,18 @@ public partial class MainWindow
             ApplyFeedback(source, [(anchor, true)], transition: true);
         }
 
-        if (listened < 30 || !IsVisible || WindowState == WindowState.Minimized || _ratingWindow is not null || _editorWindow is not null ||
-            !_canvasSettings.AskForSimilarity || _suggestion is not null || DateTime.UtcNow < _nextSimilarityPrompt ||
-            _askedTracks.Contains(path) || !SimilarityFeedback.ValidVector(anchor.Vector32))
+        if (listened < 30 || !IsVisible || WindowState == WindowState.Minimized || _ratingWindow is not null ||
+            _editorWindow is not null || TrackProfilePopup.IsOpen || _suggestion is not null ||
+            !SimilarityFeedback.ValidVector(anchor.Vector32))
+            return;
+
+        if (_genrePromptTrack is null && (IsActive || _tempoPromptTrack is not null) && CheckTempoPrompt(anchor, path))
+            return;
+
+        if ((IsActive || _genrePromptTrack is not null) && CheckGenrePrompt(anchor, path))
+            return;
+
+        if (!_canvasSettings.AskForSimilarity || DateTime.UtcNow < _nextSimilarityPrompt || _askedTracks.Contains(path))
             return;
 
         _askedTracks.Add(path);
@@ -77,7 +88,8 @@ public partial class MainWindow
         _nextSimilarityPrompt = DateTime.UtcNow.AddMinutes(6);
         SimilarityCandidate.Text = Clasterizer.FormatTrackName(candidate.Path!, false);
         SuggestionPreview.SetTracks(anchor, candidate, selectCandidate: true);
-        SimilarityPrompt.Visibility = Visibility.Visible;
+        SimilarityScore.Value = 0;
+        PanelMotion.SetShown(SimilarityPrompt, true);
     }
 
     private IEnumerable<TrackPosition> FeedbackChoices(TrackPosition anchor) =>
@@ -90,35 +102,47 @@ public partial class MainWindow
             ShowTrackRating(_currentTrack);
     }
 
-    private void ShowTrackRating(TrackPosition anchor)
+    private async void ShowTrackRating(TrackPosition anchor)
     {
         if (anchor.Path is null || _ratingWindow is not null || !SimilarityFeedback.ValidVector(anchor.Vector32) ||
             NowLoadingGrid.Visibility == Visibility.Visible)
             return;
 
         CancelSimilarityPrompt();
+        CloseGenrePrompt();
+        CloseTempoPrompt();
         var dialog = new SimilarityRatingWindow(anchor, FeedbackChoices(anchor),
-            _similarity.ExplicitRatingsFor(anchor.Path), _volume, PreviewActiveChanged) { Owner = this };
+            _similarity.ExplicitRatingsFor(anchor.Path), _volume, PreviewActiveChanged,
+            _canvasSettings.TrainingIterations, SaveTrainingIterations) { Owner = this };
         _ratingWindow = dialog;
+        ApplySoundSettings();
+        bool confirmed;
         try
         {
-            if (dialog.ShowDialog() == true && TracksList.Contains(anchor))
-                UpdateFeedback(() => _similarity.SaveExplicitRatings(anchor, dialog.Changes));
+            confirmed = dialog.ShowDialog() == true;
         }
         finally
         {
             _ratingWindow = null;
         }
+        if (!confirmed || !TracksList.Contains(anchor))
+            return;
+        var changes = dialog.Changes;
+        if (changes.Length > 0 && !UpdateFeedback(() => _similarity.SaveExplicitRatings(anchor, changes)))
+            return;
+        if (dialog.TrainingRequested)
+            await TrainModelAsync();
     }
 
     private void SimilarityAnswer_Click(object sender, RoutedEventArgs e)
     {
-        if (_suggestion is not { } suggestion || sender is not Button { Tag: string tag })
+        if (_suggestion is not { } suggestion)
             return;
 
+        int grade = (int)SimilarityScore.Value;
         CancelSimilarityPrompt();
         if (TrackPaths.Equals(suggestion.Anchor.Path, _aud.NowPlaying))
-            ApplyFeedback(suggestion.Anchor, [(suggestion.Candidate, tag == "Positive")]);
+            UpdateFeedback(() => _similarity.SaveExplicitRatings(suggestion.Anchor, [(suggestion.Candidate, grade)]));
     }
 
     private void SkipSimilarity_Click(object sender, RoutedEventArgs e) => CancelSimilarityPrompt();
@@ -171,8 +195,11 @@ public partial class MainWindow
         if (_editorWindow is not null || !File.Exists(track.Path))
             return;
         CancelSimilarityPrompt();
+        CloseGenrePrompt();
+        CloseTempoPrompt();
         var dialog = new TrackEditorWindow(track, _volume, PreviewActiveChanged, RenameLibraryTrack) { Owner = this };
         _editorWindow = dialog;
+        ApplySoundSettings();
         try
         {
             dialog.ShowDialog();
@@ -187,7 +214,7 @@ public partial class MainWindow
     {
         StopPreview(resumePreview);
         _suggestion = null;
-        SimilarityPrompt.Visibility = Visibility.Collapsed;
+        PanelMotion.SetShown(SimilarityPrompt, false);
     }
 
     private void ApplyFeedback(TrackPosition anchor, IEnumerable<(TrackPosition Track, bool Close)> answers, bool transition = false) =>
@@ -236,7 +263,7 @@ public partial class MainWindow
             {
                 Clasterizer.CalculateCoordinates(copies, project);
                 Clasterizer.NormalizePositions(copies);
-                return Clasterizer.GetOrderedByDistanceTracks(copies, project, pairWeight);
+                return Clasterizer.GetOrderedByDistanceTracks(copies, project, pairWeight, preserveFirstTrack: false);
             });
             if (revision != _similarityRevision || NowLoadingGrid.Visibility == Visibility.Visible ||
                 !TracksList.SequenceEqual(original, ReferenceEqualityComparer.Instance))

@@ -7,20 +7,36 @@ namespace Agnia.Core;
 
 internal static class ContrastiveEncoder
 {
+#if ANDROID
+    private static readonly string ModelPath = Path.Combine(Microsoft.Maui.Storage.FileSystem.AppDataDirectory, "contrastive.onnx");
+#else
     private static readonly string ModelPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "contrastive.onnx");
-    private static readonly byte[]? Model = File.Exists(ModelPath) ? File.ReadAllBytes(ModelPath) : null;
-    private static readonly Lazy<InferenceSession> Session = new(() => new InferenceSession(Model!));
+#endif
+    private static readonly Lazy<byte[]?> Model = new(() => File.Exists(ModelPath) ? File.ReadAllBytes(ModelPath) : null);
+    private static readonly Lazy<InferenceSession> Session = new(() =>
+    {
+#if ANDROID
+        using var options = new SessionOptions { IntraOpNumThreads = Math.Clamp(Environment.ProcessorCount - 1, 1, 4) };
+        return new InferenceSession(Model.Value!, options);
+#else
+        return new InferenceSession(Model.Value!);
+#endif
+    });
+    private static readonly Lazy<string> CacheName = new(() => Model.Value is { } model
+        ? $"TracksGlobalCache-logmel-v1-embeddings-{Convert.ToHexString(SHA256.HashData(model))}.json"
+        : "TracksGlobalCache.json");
     private const int EmbeddingSize = 32;
     private const int MaxClips = 5;
 
-    internal static bool Available => Model is not null;
-    internal static string CacheFileName { get; } = Model is null
-        ? "TracksGlobalCache.json"
-        : $"TracksGlobalCache-logmel-v1-embeddings-{Convert.ToHexString(SHA256.HashData(Model))}.json";
+    internal static bool Available => Model.Value is not null;
+    internal static string CacheFileName => CacheName.Value;
 
-    internal static float[] EncodeTrack(string path)
+#if !ANDROID
+    internal static float[] EncodeTrack(string path) => Encode(LogMelSpectrogram.ReadTrack(path));
+#endif
+
+    internal static float[] Encode(float[] mel)
     {
-        float[] mel = LogMelSpectrogram.ReadTrack(path);
         const int bins = LogMelSpectrogram.Bins;
         const int frames = LogMelSpectrogram.ClipFrames;
         const int clipValues = frames * bins;
